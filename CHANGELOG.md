@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-11-30 — Autopilot menu readable in the chat theme
+- The menu under a switch pill (Autopilot ON: check interval, schedule, vacation mode) kept its fixed near-black background while the light chat theme gave its labels dark text, so most of it could not be read. It now uses the theme's pop-up colours (white with dark text, or dark grey with light text in dark mode), including its fields.
+
 ## 2026-11-28 — Rooms showed an old copy of the conversation
 - A session's transcript can exist in two project folders under the same session id (it was resumed from another folder, or a move left an old copy). Mesh took the first one it found, so a room could show the conversation as it was weeks ago and skip everything since. It now takes the one written last. This also fixes the session refresh, which could copy the old transcript into its handoff. The folder scan is cached for 5 s per session.
 

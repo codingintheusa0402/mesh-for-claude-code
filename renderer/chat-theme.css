@@ -240,9 +240,13 @@ body.chat-theme button:hover { background: var(--ct-chip-hover); border-color: t
 body.chat-theme button.primary, body.chat-theme #newBtn { background: var(--ct-me); border-color: var(--ct-me); color: var(--ct-me-text); font-weight: 700; border-radius: 999px; padding: 5px 14px; }
 body.chat-theme button.primary:hover, body.chat-theme #newBtn:hover { background: #ffeb3b; border-color: #ffeb3b; }
 body.chat-theme input, body.chat-theme textarea, body.chat-theme select { background: var(--ct-chip); border-color: transparent; color: var(--ct-text); }
-body.chat-theme .card, body.chat-theme #cmdMenu, body.chat-theme .cmd-ac, body.chat-theme #holdCard, body.chat-theme #starMenu, body.chat-theme #toast {
+body.chat-theme .card, body.chat-theme #cmdMenu, body.chat-theme .cmd-ac, body.chat-theme #holdCard, body.chat-theme #starMenu, body.chat-theme #toast, body.chat-theme #ivMenu {
   background: var(--ct-pop); color: var(--ct-text); border-color: var(--ct-line2); box-shadow: 0 10px 34px rgba(0,0,0,.18); }
 body.chat-theme #toast { border-radius: 999px; padding: 8px 16px; }
+/* the switch pills' menu (Autopilot interval, schedule, vacation) was #111 with the theme's dark text (2026-11-30) */
+body.chat-theme #ivMenu button:hover { background: var(--ct-hover); }
+body.chat-theme #ivMenu input, body.chat-theme #ivMenu select { background: var(--ct-chip); color: var(--ct-text); color-scheme: light; }
+body.chat-theme.ct-dark #ivMenu input, body.chat-theme.ct-dark #ivMenu select { color-scheme: dark; }
 
 /* header bar */
 body.chat-theme #top { background: var(--ct-head); border-bottom: 1px solid var(--ct-line); color: var(--ct-text); }
