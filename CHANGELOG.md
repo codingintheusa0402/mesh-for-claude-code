@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-11-30 — Hide chats
+- Right-click a chat (or type "/hide" in its command menu) → **Hide**: it moves into one folded **Hidden** row at the bottom of the chat list, with how many are inside, a typing indicator if one is working and a muted unread count. Click the row to open it; right-click a hidden chat → **Show** to bring it back. Hidden chats are remembered by name (so a chat stays hidden after its refresh starts a new session), are kept after restarts and updates, and don't count in the Unread chip.
+
 ## 2026-11-30 — A room's message replaces leftover text in the terminal
 - Text left typed (not sent) in a session's terminal input box no longer blocks a message from its room. The room's message clears it first, then goes. Ctrl+U and Backspace from the bottom line up, never Esc or Ctrl+C, so a working session is not stopped. What was cleared is written to Mesh's log. Scripts and relays still wait for the box to be empty and never clear what you typed.
 

@@ -28,6 +28,11 @@
   const isDark = () => mode === 'dark' || (mode === 'system' && sysDark.matches);
   const seenAt = LS.get('chat.seen', {});          // sid → epoch ms of the newest reply you have seen
   const detached = new Set();                      // main window: the keys of the windows that are out ('sessions', 'room:<sid>')
+  // chats you hid (by session name, so a hidden chat stays hidden after its refresh starts a new session): one folded
+  // "Hidden" row at the bottom of the list (2026-11-30)
+  const hiddenChats = new Set(LS.get('chat.hidden', []));
+  const isHidden = s => !!s && hiddenChats.has(String(s.name || ''));
+  const setHidden = (s, on) => { const n = String(s && s.name || ''); if (!n) return; if (on) hiddenChats.add(n); else hiddenChats.delete(n); LS.set('chat.hidden', [...hiddenChats]); lastListHtml = ''; if (on) renderList(); else renderList(); };
   const kidsFold = LS.get('chat.kids', {});      // parent sid (or 'bg') → 1 folded / 0 open: helper sessions under it
   const xtermOn = LS.get('chat.xterm', {});        // sid → 1: this session's panel shows the real terminal
   let filter = 'all', query = '', searchOpen = false, lastListHtml = '', lastClick = {};
@@ -107,7 +112,7 @@
   function renderList() {
     const list = document.getElementById('list'); if (!list) return;
     const all = sessions().slice().sort((a, b) => lastT(b) - lastT(a));
-    const U = new Map(all.map(s => [s.sid, unread(s)])), totalU = [...U.values()].reduce((a, b) => a + b, 0);
+    const U = new Map(all.map(s => [s.sid, unread(s)])), totalU = all.filter(s => !isHidden(s)).reduce((a, s) => a + U.get(s.sid), 0);   // hidden chats don't count
     const q = query.trim().toLowerCase();
     const shown = all.filter(s => (filter === 'unread' ? U.get(s.sid) > 0 || s.health === 'waiting' : filter === 'working' ? s.health === 'working' : true)
       && (!q || String(s.name || '').toLowerCase().includes(q) || preview(s).toLowerCase().includes(q)));
@@ -116,16 +121,18 @@
     // Helper sessions (2026-11-30): a session another one started (s.parent, main.js linkSubSessions) hangs under it on a
     // thread line, smaller and quieter, folded with the parent's "▾ n". Headless helpers with no session parent (started by
     // a scheduled job, e.g. the weekly docs run) share one "Background helpers" row, folded unless opened.
-    const bySid = new Map(all.map(s => [s.sid, s])), kidsOf = new Map(), bg = [];
+    const hid = all.filter(isHidden), hidSet = new Set(hid.map(s => s.sid));
+    const bySid = new Map(all.filter(s => !hidSet.has(s.sid)).map(s => [s.sid, s])), kidsOf = new Map(), bg = [];
     const isKid = s => s.parent && bySid.has(s.parent) && s.parent !== s.sid;
     for (const s of all) {
+      if (hidSet.has(s.sid)) continue;
       if (isKid(s)) { let r = bySid.get(s.parent); for (let i = 0; r && isKid(r) && i < 4; i++) r = bySid.get(r.parent);   // its top session
         if (r) { (kidsOf.get(r.sid) || kidsOf.set(r.sid, []).get(r.sid)).push(s); continue; } }
       if (s.headless && s.auto) bg.push(s);
     }
     const helper = new Set([...[...kidsOf.values()].flat(), ...bg].map(s => s.sid)), shownSet = new Set(shown.map(s => s.sid));
     const tOf = s => Math.max(lastT(s), ...(kidsOf.get(s.sid) || []).map(lastT));
-    const tops = all.filter(s => !helper.has(s.sid) && (shownSet.has(s.sid) || (kidsOf.get(s.sid) || []).some(k => shownSet.has(k.sid)))).sort((a, b) => tOf(b) - tOf(a));
+    const tops = all.filter(s => !hidSet.has(s.sid) && !helper.has(s.sid) && (shownSet.has(s.sid) || (kidsOf.get(s.sid) || []).some(k => shownSet.has(k.sid)))).sort((a, b) => tOf(b) - tOf(a));
     const row = (s, sub) => {
       const n = U.get(s.sid), host = s.hostLabel ? `<span class="ct-host">${esc(s.hostLabel)}${s.offline ? ' · offline' : ''}</span>` : '';
       const badge = n ? `<span class="ct-badge">${n > 300 ? '300+' : n}</span>` : s.health === 'waiting' ? '<span class="ct-badge dot" title="Waiting for you"></span>' : '';
@@ -148,6 +155,13 @@
       rows += `<div class="ct-row ct-bgrow${open ? ' has-kids' : ''}" data-kids="bg"><span class="ct-av sm ct-bgav"><b>⋯</b></span><div class="ct-mid"><div class="ct-name"><span class="ct-n">Background helpers</span><span class="ct-kidtog${open ? '' : ' fold'}">${open ? '▾' : '▸'} ${bgShown.length}</span></div>`
         + `<div class="ct-prev">Started by scheduled jobs, not by a session${w ? ` · ${w} working` : ''}</div></div><div class="ct-side">${w ? '<span class="ct-typing"><i></i><i></i><i></i></span>' : ''}</div></div>`
         + (open ? `<div class="ct-kids">${kidRows(bgShown)}</div>` : '');
+    }
+    const hidShown = hid.filter(s => shownSet.has(s.sid)).sort((a, b) => lastT(b) - lastT(a));
+    if (hidShown.length) {
+      const open = kidsFold.hidden === 0, n = hidShown.reduce((a, s) => a + (U.get(s.sid) || 0), 0), w = hidShown.filter(k => k.health === 'working').length;
+      rows += `<div class="ct-row ct-bgrow ct-hidrow${open ? ' has-kids' : ''}" data-kids="hidden"><span class="ct-av sm ct-bgav"><b>${SVG.eyeOff || '◌'}</b></span><div class="ct-mid"><div class="ct-name"><span class="ct-n">Hidden</span><span class="ct-kidtog${open ? '' : ' fold'}">${open ? '▾' : '▸'} ${hidShown.length}</span></div>`
+        + `<div class="ct-prev">${esc(hidShown.map(s => s.name).join(', '))}</div></div><div class="ct-side">${w ? '<span class="ct-typing"><i></i><i></i><i></i></span>' : n ? `<span class="ct-badge mute">${n > 300 ? '300+' : n}</span>` : ''}</div></div>`
+        + (open ? `<div class="ct-kids">${kidRows(hidShown)}</div>` : '');
     }
     const html = `<div class="ct-head"><span class="ct-title">Chats</span><span class="ct-hbtn" data-search title="Search">${SVG.search}</span></div>`
       + (searchOpen ? `<div class="ct-search"><input id="ctQ" placeholder="Search chats" value="${esc(query)}"></div>` : '')
@@ -172,7 +186,7 @@
       if (!on) return;
       const c = e.target.closest('[data-chip]'); if (c) { filter = c.dataset.chip; lastListHtml = ''; return renderList(); }
       const kd = e.target.closest('[data-kids]');   // fold / unfold a session's helper sessions (or the background helpers)
-      if (kd) { e.stopPropagation(); const k = kd.dataset.kids; kidsFold[k] = k === 'bg' ? (kidsFold.bg === 0 ? 1 : 0) : (kidsFold[k] === 1 ? 0 : 1); LS.set('chat.kids', kidsFold); lastListHtml = ''; return renderList(); }
+      if (kd) { e.stopPropagation(); const k = kd.dataset.kids; kidsFold[k] = k === 'bg' || k === 'hidden' ? (kidsFold[k] === 0 ? 1 : 0) : (kidsFold[k] === 1 ? 0 : 1); LS.set('chat.kids', kidsFold); lastListHtml = ''; return renderList(); }
       if (e.target.closest('[data-search]')) { searchOpen = !searchOpen; if (!searchOpen) query = ''; lastListHtml = ''; renderList(); const i = document.getElementById('ctQ'); if (i) i.focus(); return; }
       // a second click within 450 ms at the same spot = double-click: that chat's room opens in a window of its own (like
       // the messenger). Timed here, and kept on the first click's chat, because the first click redraws the list (and
@@ -640,7 +654,7 @@
     get mode() { return on ? mode : 'default'; },
     get dark() { return on && isDark(); },
     set,
-    renderList,
+    renderList, isHidden, setHidden,
     update() { if (on && DETACHED !== 'room') { renderList(); paintRail(); } syncRooms(); applyDetached(); },
     seen(sid) { const s = sessions().find(x => x.sid === sid); if (s && on) { markSeen(s); lastListHtml = ''; } },
     // add files (paths) to a session's input bar as attachments

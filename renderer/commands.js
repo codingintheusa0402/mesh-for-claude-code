@@ -112,7 +112,11 @@ async function openCmdMenu(sid, x, y) {
   if (s.viewPeer) { toast(`${s.name} runs on ${s.hostLabel}, a view-only machine: send a prompt or stop it from the session panel`); return; }
   const refreshCmds = s.pane || s.onPeer ? [{ cmd: 'Refresh now', desc: 'Handoff, then a fresh session with the same name, folder and model', group: 'Session', grp: 'refresh' },
     { cmd: 'Session refresh…', desc: 'Nightly refresh, per-session schedule, last refresh times', group: 'Session', grp: 'refreshcfg' }] : [];
-  const all = [{ cmd: 'Code map', desc: "Interactive map of this session's project code: files, functions, how they connect (Graphify, builds in seconds)", group: 'Project', grp: 'codemap' },
+  // hide / show this chat in the chat list (chat theme): typing "/hide" in this menu finds it
+  const hideCmd = window.chatTheme && window.chatTheme.on ? [window.chatTheme.isHidden(s)
+    ? { cmd: 'Show', desc: 'Bring this chat back into the chat list', group: 'Chat list', grp: 'unhide' }
+    : { cmd: 'Hide', desc: 'Move this chat into the "Hidden" group at the bottom of the chat list (kept after refreshes and restarts)', group: 'Chat list', grp: 'hide' }] : [];
+  const all = [...hideCmd, { cmd: 'Code map', desc: "Interactive map of this session's project code: files, functions, how they connect (Graphify, builds in seconds)", group: 'Project', grp: 'codemap' },
     ...(s.onPeer ? [] : [{ cmd: 'Project card', desc: 'How this project runs: rules, checks, to-dos, schedule', group: 'Project', grp: 'card' }]), ...refreshCmds, ...groupCmds(s), ...await commandsFor(s)];
   const el = document.createElement('div'); el.id = 'cmdMenu';
   el.innerHTML = `<div class="cm-h"><span class="hdot h-${s.health}"></span>${esc(s.name)}</div>
@@ -153,6 +157,7 @@ function groupCmds(s) {
 }
 async function pickCmd(s, it) {
   if (!it.grp) return runCommand(s, it);
+  if (it.grp === 'hide' || it.grp === 'unhide') { window.chatTheme.setHidden(s, it.grp === 'hide'); return toast(`${s.name}: ${it.grp === 'hide' ? 'hidden (in "Hidden" at the bottom of the chat list)' : 'back in the chat list'}`); }
   if (it.grp === 'codemap') return window.api.codemap.open(s.sid, s.name).then(r => r && r.ok === false && toast("Code map: " + (r.err || 'could not open')));
   if (it.grp === 'card') return window.openProjectCard && window.openProjectCard(s.sid);
   if (it.grp === 'refresh') return window.refreshNow && window.refreshNow(s.sid);
