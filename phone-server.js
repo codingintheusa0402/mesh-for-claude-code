@@ -127,6 +127,19 @@ function createPhoneServer(ctx) {
       if (remote(sid)) return json(res, 200, await peer.forward('GET', '/api/chat-media', undefined, { sid, key, ...(full ? { full: '1' } : {}) }, 20000).catch(() => null));
       return json(res, 200, ctx.chatMedia ? await ctx.chatMedia(sid, key, full) : null);
     }
+    if (p === '/api/chat-poster') {                                     // a video's first frame for its card (sent by the session)
+      const sid = u.searchParams.get('sid') || '', fp = u.searchParams.get('p') || '';
+      if (remote(sid)) return json(res, 200, await peer.forward('GET', '/api/chat-poster', undefined, { sid, p: fp }, 20000).catch(() => null));
+      return json(res, 200, ctx.chatPoster ? await ctx.chatPoster(sid, fp) : null);
+    }
+    if (p === '/api/chat-file') {                                       // the video itself, so the other Mac can play it (only one the session sent)
+      const sid = u.searchParams.get('sid') || '', fp = ctx.chatFile ? ctx.chatFile(sid, u.searchParams.get('p') || '') : null;
+      let st = null; try { st = fp && fs.statSync(fp); } catch { }
+      if (!st || !st.isFile()) { res.writeHead(404); return res.end(); }
+      const ty = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' }[path.extname(fp).toLowerCase()] || 'application/octet-stream';
+      res.writeHead(200, { 'Content-Type': ty, 'Content-Length': st.size, 'Cache-Control': 'no-store' });
+      return fs.createReadStream(fp).on('error', () => res.destroy()).pipe(res);
+    }
     if (p === '/api/stamps') {                                          // when each prompt / reply was made
       const sid = u.searchParams.get('sid') || '';
       if (remote(sid)) return json(res, 200, await peer.forward('GET', '/api/stamps', undefined, { sid }).catch(() => []));

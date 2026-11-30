@@ -124,6 +124,14 @@ function createPeer({ userData, selfKind }) {
       const bufs = []; let n = 0; res.on('data', d => { n += d.length; if (n > 30e6) res.destroy(new Error('too big')); else bufs.push(d); });
       res.on('end', () => ok({ status: res.statusCode, type: String(res.headers['content-type'] || ''), buf: Buffer.concat(bufs) })); res.on('error', no);
     })),
+    // a file from the other Mac straight to disk (a video the session sent, 2026-12-01): no size cap in memory
+    fetchToFile: (p, query, dest, max = 2e9) => request('GET', p, { query: query && query.sid ? { ...query, sid: unprefix(query.sid) } : query, stream: true, timeout: 120000 }).then(res => new Promise((ok, no) => {
+      if (res.statusCode !== 200) { res.resume(); return no(new Error('HTTP ' + res.statusCode)); }
+      const fs = require('fs'), tmp = dest + '.part', out = fs.createWriteStream(tmp); let n = 0;
+      res.on('data', d => { n += d.length; if (n > max) res.destroy(new Error('too big')); });
+      res.on('error', e => { out.destroy(); fs.rm(tmp, () => no(e)); });
+      out.on('finish', () => fs.rename(tmp, dest, e => e ? no(e) : ok(n))); res.pipe(out);
+    })),
     upload: (name, b64) => request('POST', '/api/upload', { body: { name, b64 }, timeout: 30000 }).then(r => r.json),
     termResize: (id, cols, rows) => request('POST', '/api/term/' + encodeURIComponent(id.slice(PREFIX.length)), { body: { resize: { cols, rows } } }).then(r => r.json),
     termWrite: (id, data) => request('POST', '/api/term/' + encodeURIComponent(id.slice(PREFIX.length)), { body: { data } }).then(r => r.json),

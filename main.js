@@ -1417,6 +1417,8 @@ function initPhone() {
     chat: (sid, n) => require('./transcript-chat').chatFor(core.findTranscript(sid), n),
     choice: sid => choiceOf(sid), choose: (sid, i, label) => chooseIn(sid, i, label),
     chatMedia: (sid, key, full) => require('./transcript-chat').mediaFor(core.findTranscript(sid), key, full),
+    chatPoster: (sid, p) => require('./transcript-chat').posterFor(core.findTranscript(sid), p),
+    chatFile: (sid, p) => require('./transcript-chat').sentVideo(core.findTranscript(sid), p),
     usage: usageBoard,
     folders: () => { const o = {}; for (const [sid, f] of Object.entries(localFolders())) { const r = folderMirror.relOf(f.path); if (r) o[sid] = r; } return o; },
     folderHere: rel => folderMirror.here(rel),
@@ -1472,11 +1474,23 @@ ipcMain.handle('chat:media', (_e, sid, key, full) => { sid = String(sid || ''); 
 ipcMain.handle('chat:thumb', (_e, p) => chatMedia.fileImage(p, false));
 // a video the session sent (SendUserFile): its first frame for the card, and a click plays it in the Mac's player; only
 // a video that one of this session's chat items names (2026-12-01)
-ipcMain.handle('chat:poster', (_e, sid, p) => { sid = String(sid || ''); if (isView(sid) || onPeerSid(sid)) return null; return chatMedia.posterFor(core.findTranscript(sid), p); });
-ipcMain.handle('chat:play', async (_e, sid, p) => { sid = String(sid || ''); if (isView(sid) || onPeerSid(sid)) return false;
-  const f = core.findTranscript(sid); p = String(p || '');
-  if (!f || !chatMedia.chatFor(f, 400).some(m => (m.files || []).some(x => x.vid && x.p === p))) return false;
-  try { if (!fs.statSync(p).isFile()) return false; } catch { return false; } return (await shell.openPath(p)) === ''; });
+ipcMain.handle('chat:poster', (_e, sid, p) => { sid = String(sid || ''); if (isView(sid)) return null;
+  return onPeerSid(sid) ? peerLink.forward('GET', '/api/chat-poster', undefined, { sid, p: String(p || '') }, 20000).catch(() => null) : chatMedia.posterFor(core.findTranscript(sid), p); });
+// a video on the other Mac (2026-12-01): copied here once (a cache in the temp folder, by session, name and size), then played
+const peerVidDir = () => { const d = path.join(app.getPath('temp'), 'mesh-peer-videos'); fs.mkdirSync(d, { recursive: true }); return d; };
+const peerVidGets = new Map();
+ipcMain.handle('chat:play', async (_e, sid, p, size) => { sid = String(sid || ''); p = String(p || ''); if (isView(sid) || !p) return false;
+  if (onPeerSid(sid)) {
+    const dest = path.join(peerVidDir(), require('crypto').createHash('sha1').update(sid + '|' + p).digest('hex').slice(0, 10) + '-' + path.basename(p).replace(/[^\w.\-]+/g, '_'));
+    let have = false; try { have = fs.statSync(dest).size === +size || (+size < 0 && fs.statSync(dest).size > 0); } catch { }
+    if (!have) { if (!peerVidGets.has(dest)) peerVidGets.set(dest, peerLink.fetchToFile('/api/chat-file', { sid, p }, dest).finally(() => peerVidGets.delete(dest)));
+      try { await peerVidGets.get(dest); } catch (e) { console.warn('chat:play peer fetch', e.message); return false; } }
+    // keep the cache small: videos older than 3 days go
+    try { for (const f of fs.readdirSync(peerVidDir())) { const q = path.join(peerVidDir(), f); if (Date.now() - fs.statSync(q).mtimeMs > 3 * 864e5) fs.rmSync(q, { force: true }); } } catch { }
+    return (await shell.openPath(dest)) === '';
+  }
+  const f = chatMedia.sentVideo(core.findTranscript(sid), p); if (!f) return false;
+  try { if (!fs.statSync(f).isFile()) return false; } catch { return false; } return (await shell.openPath(f)) === ''; });
 ipcMain.handle('chat:stat', (_e, ps) => (Array.isArray(ps) ? ps.slice(0, 50) : []).map(p => { try { const st = fs.statSync(String(p)); return st.isFile() ? st.size : -1; } catch { return -1; } }));
 ipcMain.handle('chat:reveal', (_e, p) => { p = String(p || ''); try { if (fs.statSync(p).isFile()) { shell.showItemInFolder(p); return true; } } catch { } return false; });
 // ---------------- session pictures (avatars.js) ----------------

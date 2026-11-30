@@ -243,4 +243,7 @@ async function posterFor(file, p) {
   return r;
 }
 
-module.exports = { chatFor, mediaFor, fileImage, attachments, posterFor };
+// the path of a video one of this transcript's chat items names (what /api/chat-file may serve), else null
+const sentVideo = (file, p) => { p = expand(String(p || '')); return file && VID_EXT.test(p) && chatFor(file, 400).some(m => (m.files || []).some(f => f.vid && f.p === p)) ? p : null; };
+
+module.exports = { chatFor, mediaFor, fileImage, attachments, posterFor, sentVideo };

@@ -5,6 +5,7 @@ Newest first. Older changes are in the git log.
 ## 2026-12-01 — Chat rooms look like the phone app
 - Markdown tables in replies are drawn as tables (header, rows, column alignment), numbered lists as numbered lists, `---` as a rule.
 - Files a session sends you (SendUserFile) show as its message: the caption as text, pictures as pictures, videos as cards with their first frame and a play button (a click plays it in the Mac's player).
+- A video sent by a session on the other Mac plays here too: a click copies it over once (kept 3 days in the temp folder) and plays it; its card shows the first frame as well. The other Mac serves only videos that session sent (`/api/chat-file`, `/api/chat-poster`, pairing token required).
 - A run of tool calls is one line saying what it did ("Ran 16 commands, messaged 2 other sessions, read 1 file ›"); a click opens the calls.
 - A prompt sent while the session was busy now shows its attached pictures and files instead of their paths.
 - Long replies fold at a paragraph break after about 2,400 characters (was 900), never inside a table.

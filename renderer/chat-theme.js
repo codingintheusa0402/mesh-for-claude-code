@@ -483,7 +483,7 @@
   }
   function fileCard(f) {
     // a video (sent by the session): its first frame with a play button and its name, like the iPhone app; a click plays it
-    if (f.vid) return `<div class="cr-vid${f.size < 0 ? ' gone' : ''}" data-vp="${esc(f.p)}" title="${esc(f.p)}"><div class="cr-vid-pic"><img alt=""><i class="cr-vid-play">${SVG.play || '▶'}</i></div>`
+    if (f.vid) return `<div class="cr-vid${f.size < 0 ? ' gone' : ''}" data-vp="${esc(f.p)}" data-sz="${+f.size}" title="${esc(f.p)}"><div class="cr-vid-pic"><img alt=""><i class="cr-vid-play">${SVG.play || '▶'}</i></div>`
       + `<span class="cr-fmeta"><b>${esc(f.name)}</b><small>${esc(ftype(f.name).t)} · ${esc(fmtSize(f.size))}</small></span></div>`;
     const ft = ftype(f.name);
     return `<div class="cr-file${f.size < 0 ? ' gone' : ''}" data-fp="${esc(f.p)}" title="${esc(f.p)}"><i class="cr-ficon" style="--fc:${ft.c}" title="${esc(ft.t)}">${SVG.doc}</i>`
@@ -491,7 +491,7 @@
   }
   // fetch the pictures that aren't loaded yet (one call each; main caches them too)
   function loadPics(R, s) {
-    if (!s.onPeer && window.api.chatPoster) for (const v of R.msgs.querySelectorAll('.cr-vid:not(.gone):not([data-ld])')) {
+    if (window.api.chatPoster) for (const v of R.msgs.querySelectorAll('.cr-vid:not(.gone):not([data-ld])')) {
       v.dataset.ld = 1; const k = 'poster|' + v.dataset.vp, c = media.get(k), img = v.querySelector('img');
       if (c) { img.src = c.url; v.classList.add('has'); continue; }
       window.api.chatPoster(s.sid, v.dataset.vp).then(r => { if (r && r.url) { media.set(k, r); img.src = r.url; v.classList.add('has'); } }).catch(() => { });
@@ -562,8 +562,11 @@
     if (vid || run) { const R = [...rooms.values()].find(r => r.el.contains(vid || run)); if (!R) return;
       if (run) { const k = run.dataset.run; if (R.open.has(k)) R.open.delete(k); else R.open.add(k); return draw(R, true); }
       const s = sessions().find(x => x.sid === R.sid);
-      if (vid.classList.contains('gone')) return toast('파일 없음'); if (s && s.onPeer) return toast(`This video is on ${s.hostLabel || 'the other Mac'}`);
-      return window.api.chatPlay(R.sid, vid.dataset.vp).then(ok => ok || toast("Couldn't open the video")); }
+      if (vid.classList.contains('gone')) return toast('파일 없음');
+      if (vid.classList.contains('busy')) return;
+      // a video on the other Mac is copied here first (once), then plays
+      if (s && s.onPeer) { vid.classList.add('busy'); toast(`Getting the video from ${s.hostLabel || 'the other Mac'}…`); }
+      return window.api.chatPlay(R.sid, vid.dataset.vp, +vid.dataset.sz).then(ok => ok || toast("Couldn't open the video")).catch(() => toast("Couldn't open the video")).finally(() => vid.classList.remove('busy')); }
     const pic = e.target.closest('.chatroom img.cr-pic'), card = e.target.closest('.chatroom .cr-file'), o = e.target.closest('.chatroom [data-open]');
     if (!pic && !card && !o) return;
     const R = [...rooms.values()].find(r => r.el.contains(pic || card || o)); if (!R) return;

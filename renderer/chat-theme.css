@@ -492,3 +492,5 @@ body.chat-theme.ct-dark .cr-vid { background: #3a3a3a; }
 body.chat-theme.ct-dark .cr-vid-pic { background: #2c2c2c; }
 body.chat-theme .cr-bub.md th, body.chat-theme .cr-bub.md td { word-break: keep-all; overflow-wrap: anywhere; min-width: 3.2em; }
 body.chat-theme .cr-bub.md th { white-space: nowrap; }
+body.chat-theme .cr-vid.busy .cr-vid-play { animation: crVidBusy 1s ease-in-out infinite; }
+@keyframes crVidBusy { 50% { opacity: .35; } }
