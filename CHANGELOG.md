@@ -2,6 +2,10 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-11-30 — Sends that land, and no question from an old prompt
+- **Enter when the message is in.** A send from a room pasted the message and pressed Enter 0.6 s later. A long message with pictures takes Claude Code longer than that, so the Enter was lost, the message stayed in the session's input box, and every Retry then failed with "its input box already has unsent text". Mesh now waits until the text sits in the box and stops changing, presses Enter, checks the box empties, and presses Enter again if it didn't (at most twice). If it still doesn't go, the room says so.
+- **No question from an old prompt.** Past prompts higher up in the terminal start with "❯" too; with the input box empty below them, one read as a pick-one question. Whenever the input box is on screen there is no question.
+
 ## 2026-11-30 — Question card: no more false questions; picture thumbnails
 - Newer Claude Code marks its input box with "❯" and a plain space, like a pick-one list, so a message of several lines waiting in the box showed in the room as a question with its lines as options (clicking them did nothing). The input box always sits right under a full-width rule and a list never does, so that tells them apart now.
 - Picture paths in a question's text or options show as thumbnails with the file name, not as long paths (sessions on this Mac; the other Mac's files show by name).

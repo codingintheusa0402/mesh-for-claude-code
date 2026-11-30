@@ -419,8 +419,21 @@ function extSend(tty, text) {
   // first ~1,100 characters of a 1,500-character relay, and line breaks were flattened
   if (String(text).length > 300 || /\n/.test(text)) return pasteThenEnter(pane, text);
   const r = tmuxKeys(pane, '-l', clean);
-  if (r.ok) setTimeout(() => tmuxKeys(pane, 'Enter'), 60);          // Enter after the text settles, like ctlSend
-  return r;
+  return r.ok ? submitWhenSettled(pane) : r;
+}
+// Enter only once the text sits in the box and has stopped changing (a long paste with pictures takes Claude Code a while:
+// an Enter sent 0.6 s after one was lost and the message stayed in the box, so every Retry failed with "already has unsent
+// text", 2026-11-30). Then the box must empty; if it doesn't, Enter again (at most twice more).
+async function submitWhenSettled(pane) {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  let last = null, same = 0;
+  for (let i = 0; i < 40 && same < 2; i++) { await wait(150); const d = claudeDraft(pane); if (!d && i >= 5) break;   // no box text after ~1 s: a plain shell, or already gone
+    if (d && d === last) same++; else same = 0; last = d; }
+  for (let k = 0; k < 3; k++) {
+    tmuxKeys(pane, 'Enter');
+    for (let i = 0; i < 10; i++) { await wait(200); if (!claudeDraft(pane)) return { ok: true, out: 'tmux' }; }
+  }
+  return { ok: false, err: 'pasted, but the session did not take it (it is still in its input box)' };
 }
 function pasteThenEnter(pane, text) {
   const buf = 'mesh-p' + process.pid + '-' + Date.now(), f = path.join(os.tmpdir(), buf + '.txt');
@@ -429,8 +442,7 @@ function pasteThenEnter(pane, text) {
     execFileSync(TMUX, ['load-buffer', '-b', buf, f], { timeout: 5000, env: TMUX_ENV });
     execFileSync(TMUX, ['paste-buffer', '-p', '-d', '-b', buf, '-t', pane], { timeout: 5000, env: TMUX_ENV });
   } catch (e) { return { ok: false, err: String(e.message || e) }; } finally { try { fs.unlinkSync(f); } catch { } }
-  setTimeout(() => tmuxKeys(pane, 'Enter'), 600);                    // after the paste has landed, or it's part of it
-  return { ok: true, out: 'tmux' };
+  return submitWhenSettled(pane);                                    // after the paste has landed, or it's part of it
 }
 function extInterrupt(tty) {
   const pane = tmuxPaneForTty(tty);
@@ -497,13 +509,16 @@ async function hermesSend(pane, text) {
 function paneChoiceText(out) {
   const L = out.split('\n').map(l => l.replace(/\s+$/, ''));
   if (L.some(l => /^\s*\u276f\u00a0/.test(l))) return null;                        // the input box is showing (older mark): no list
+  const rule = l => l != null && /^\s*[\u2500\u2501]{8,}/.test(l);
+  // the input box ("❯" right under a full-width rule) is showing: no list. Past prompts higher up start with "❯" as well,
+  // and once read as a list when the box below them was empty (2026-11-30)
+  if (L.some((l, i) => i > 0 && rule(L[i - 1]) && /^\s*\u276f/.test(l))) return null;
   let k = -1; for (let i = L.length - 1; i >= 0; i--) if (/^\s*\u276f (?![\u25ef\u25cf\u25cb\u25c9])\S/.test(L[i])) { k = i; break; }
   if (k < 0) return null;
   const col = L[k].indexOf('\u276f'), isOpt = l => l.length > col + 2 && /^\s*$/.test(l.slice(0, col)) && (l[col] === '\u276f' || l[col] === ' ') && l[col + 1] === ' ' && /\S/.test(l[col + 2]);
   let a = k, b = k; while (a > 0 && isOpt(L[a - 1])) a--; while (b < L.length - 1 && isOpt(L[b + 1])) b++;
   // the input box (its "❯" has a plain space in newer Claude Code, 2026-11-30) sits between two full-width rules; a
   // pick-one list doesn't. A typed message of several lines in the box once showed as a question with its lines as options.
-  const rule = l => l != null && /^\s*[\u2500\u2501]{8,}/.test(l);
   if (rule(L[a - 1])) return null;   // a list always starts under its question, never right under a rule
   // a line continuing an option's text is indented further: keep only lines that start at the option column
   const opts = []; let at = 0;
