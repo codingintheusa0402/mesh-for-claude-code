@@ -464,7 +464,7 @@ function renderList() {
   // member would, with its members under a header (collapsible, like its portal on the mesh)
   const key = s => [s.health === 'working' ? 0 : 1, s.sinceUse ?? s.sinceWrite ?? 1e9];
   const cmp = (a, b) => key(a)[0] - key(b)[0] || key(a)[1] - key(b)[1];
-  const S = [...snap.sessions].sort(cmp), G = snap.groups || {}, byG = new Map();
+  const S = snap.sessions.filter(s => !(window.privacyKey && window.privacyKey.hides(s))).sort(cmp), G = snap.groups || {}, byG = new Map();
   for (const s of S) if (s.group && G[s.group]) { if (!byG.has(s.group)) byG.set(s.group, []); byG.get(s.group).push(s); }
   // sub-sessions (main.js linkSubSessions) hang under their main session, folded away until you open them
   const live = new Set(S.map(s => s.sid)), subs = new Map();
@@ -1295,7 +1295,7 @@ window.api.pty.onExit((id) => {
 
 // × on a tab: a running in-app session only leaves the tab row — it keeps running, and clicking it in Sessions or the
 // mesh brings the tab back; quitting is /exit in its menu (2026-11-01). `really`: stop it (resume / move elsewhere).
-const visibleTerms = () => [...terms].filter(([, t]) => !t.tabHidden).map(([id]) => id);
+const visibleTerms = () => [...terms].filter(([, t]) => !t.tabHidden && !(document.body.classList.contains('cover') && t.el && t.el.classList.contains('priv'))).map(([id]) => id);   // ⌥M privacy key
 function closeTerm(id, really) {
   const t = terms.get(id); if (!t) return;
   unsplit(id);

@@ -156,7 +156,7 @@
         + `<div class="ct-prev">Started by scheduled jobs, not by a session${w ? ` · ${w} working` : ''}</div></div><div class="ct-side">${w ? '<span class="ct-typing"><i></i><i></i><i></i></span>' : ''}</div></div>`
         + (open ? `<div class="ct-kids">${kidRows(bgShown)}</div>` : '');
     }
-    const hidShown = hid.filter(s => shownSet.has(s.sid)).sort((a, b) => lastT(b) - lastT(a));
+    const hidShown = (window.privacyKey && window.privacyKey.isOn()) ? [] : hid.filter(s => shownSet.has(s.sid)).sort((a, b) => lastT(b) - lastT(a));
     if (hidShown.length) {
       const open = kidsFold.hidden === 0, n = hidShown.reduce((a, s) => a + (U.get(s.sid) || 0), 0), w = hidShown.filter(k => k.health === 'working').length;
       rows += `<div class="ct-row ct-bgrow ct-hidrow${open ? ' has-kids' : ''}" data-kids="hidden"><span class="ct-av sm ct-bgav"><b>${SVG.eyeOff || '◌'}</b></span><div class="ct-mid"><div class="ct-name"><span class="ct-n">Hidden</span><span class="ct-kidtog${open ? '' : ' fold'}">${open ? '▾' : '▸'} ${hidShown.length}</span></div>`
@@ -322,7 +322,7 @@
     const long = ch.body.length > 260;
     box.innerHTML = `<div class="crc-h">${SVG.dot || ''}<b>${esc(ch.title)}</b><span>Waiting for your choice</span></div>`
       + (ch.body ? `<div class="crc-b${long ? ' long' : ''}">${withThumbs(ch.body, local)}</div>${long ? '<div class="crc-more">Show all</div>' : ''}` : '')
-      + `<div class="crc-o">${ch.options.map((o, i) => `<button data-pick="${i}" class="${i === ch.at ? 'hl' : ''}">${withThumbs(o, local)}</button>`).join('')}</div>`;
+      + `<div class="crc-o">${ch.options.map((o, i) => `<button data-pick="${i}" class="${i === ch.at ? 'hl' : ''}">${withThumbs(o, local)}${ch.descs && ch.descs[i] ? `<small class="crc-d">${esc(ch.descs[i])}</small>` : ''}</button>`).join('')}</div>`;
     box.querySelectorAll('.crc-pic[data-thumb]').forEach(el => { const p = el.dataset.thumb; if (!p) return;
       window.api.chatThumb(p).then(r => { if (r && r.url) el.querySelector('img').src = r.url; else el.classList.add('none'); }).catch(() => el.classList.add('none')); });
     if (R.stick) R.scroll.scrollTop = R.scroll.scrollHeight;

@@ -455,3 +455,4 @@ body.ct-win #toast { position: fixed; bottom: 18px; left: 50%; transform: transl
   background: var(--ct-pop); color: var(--ct-text); box-shadow: 0 8px 26px rgba(0,0,0,.2); font-size: 13px; }
 body.ct-win #toast.show { opacity: 1; transform: translateX(-50%); }
 body.chat-theme.simple .bcard .m > span:first-child { color: var(--ct-dim) !important; font-weight: 600; }
+body.chat-theme .crc-o .crc-d { display: block; margin-top: 3px; font-size: 11.5px; font-weight: 400; color: var(--ct-dim); line-height: 1.4; }

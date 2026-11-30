@@ -518,21 +518,30 @@ function paneChoiceText(out) {
   let k = -1; for (let i = L.length - 1; i >= 0; i--) if (/^\s*\u276f (?![\u25ef\u25cf\u25cb\u25c9])\S/.test(L[i])) { k = i; break; }
   if (k < 0) return null;
   const col = L[k].indexOf('\u276f'), isOpt = l => l.length > col + 2 && /^\s*$/.test(l.slice(0, col)) && (l[col] === '\u276f' || l[col] === ' ') && l[col + 1] === ' ' && /\S/.test(l[col + 2]);
-  let a = k, b = k; while (a > 0 && isOpt(L[a - 1])) a--; while (b < L.length - 1 && isOpt(L[b + 1])) b++;
+  // an option's description (AskUserQuestion) sits under it, indented further: part of the list, not its end (2026-11-30)
+  const isDesc = l => l.length > col + 3 && /^\s*$/.test(l.slice(0, col + 3)) && /\S/.test(l);
+  const inList = l => isOpt(l) || isDesc(l);
+  let a = k, b = k; while (a > 0 && inList(L[a - 1])) a--; while (b < L.length - 1 && inList(L[b + 1])) b++;
+  while (a < k && !isOpt(L[a])) a++;
   // the input box (its "❯" has a plain space in newer Claude Code, 2026-11-30) sits between two full-width rules; a
   // pick-one list doesn't. A typed message of several lines in the box once showed as a question with its lines as options.
   if (rule(L[a - 1])) return null;   // a list always starts under its question, never right under a rule
   // a line continuing an option's text is indented further: keep only lines that start at the option column
-  const opts = []; let at = 0;
-  for (let i = a; i <= b; i++) { if (L[i][col] === '\u276f') at = opts.length; opts.push(L[i].slice(col + 2).replace(/^\d+\.\s+/, '').trim()); }
+  const opts = [], descs = []; let at = 0;
+  for (let i = a; i <= b; i++) {
+    if (!isOpt(L[i])) { if (opts.length) descs[opts.length - 1] = ((descs[opts.length - 1] || '') + ' ' + L[i].trim()).trim(); continue; }
+    if (L[i][col] === '\u276f') at = opts.length; opts.push(L[i].slice(col + 2).replace(/^\d+\.\s+/, '').trim()); }
+  // AskUserQuestion ends its list with "Type something." (free text): not a button
+  while (opts.length && /^type something\.?$/i.test(opts[opts.length - 1]) && at < opts.length - 1) { opts.pop(); descs.length = Math.min(descs.length, opts.length); }
   if (opts.length < 2 || opts.length > 9) return null;
   const above = []; for (let i = a - 1; i >= 0 && above.length < 24; i--) { const t = L[i].replace(/^\s+/, '');
     if (/^[\u2500\u2501\u2550]{6,}$/.test(t)) { if (above.length) break; continue; }    // the list's solid top border: the start
     if (/^[\u254c\u2504\-. ]{6,}$/.test(t)) continue;                                    // dashed rules inside it
+    if (/^\u2190 .*\u2192$/.test(t)) continue;                                           // AskUserQuestion's tab strip (← Q1 Q2 Submit →)
     above.unshift(t.replace(/^[\u2502|]\s?/, '')); }
   while (above.length && !above[0]) above.shift(); while (above.length && !above[above.length - 1]) above.pop();
   const title = above.length ? above.shift() : 'The session is asking';
-  return { title: title.slice(0, 200), body: above.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1600), options: opts.map(o => o.slice(0, 160)), at };
+  return { title: title.slice(0, 200), body: above.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1600), options: opts.map(o => o.slice(0, 160)), descs: opts.map((o, i) => (descs[i] || '').slice(0, 300)), at };
 }
 function paneChoice(pane) {
   let out = ''; try { out = execFileSync(TMUX, ['capture-pane', '-p', '-t', pane], { timeout: 5000, env: TMUX_ENV }).toString(); } catch { return null; }

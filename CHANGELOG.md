@@ -2,6 +2,10 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-11-30 — Privacy key (⌥M), and questions with descriptions in rooms
+- **⌥M** takes every hidden chat off the screen: the Hidden row, their terminal tabs, their grid cells and any split they were in, and jumps to the app's own session's terminal. ⌥M again brings them back. Kept after a reload.
+- **Questions with several answers** (Claude Code's AskUserQuestion: numbered options, each with a description under it, sometimes several questions in tabs) now show in the session's room as a choice card, with each option's description under its button. The descriptions used to end the list after the first option, so no card showed. "Type something." is not a button; the next question and the Submit step show as the next card.
+
 ## 2026-11-30 — Hide chats
 - Right-click a chat (or type "/hide" in its command menu) → **Hide**: it moves into one folded **Hidden** row at the bottom of the chat list, with how many are inside, a typing indicator if one is working and a muted unread count. Click the row to open it; right-click a hidden chat → **Show** to bring it back. Hidden chats are remembered by name (so a chat stays hidden after its refresh starts a new session), are kept after restarts and updates, and don't count in the Unread chip.
 
