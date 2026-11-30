@@ -74,18 +74,25 @@ const LOCAL_NOW = () => { try { return JSON.parse(fs.readFileSync(path.join(__di
 // "note": ["cmd", "arg", "{text}"] }]. schedule = { enabled, start "HH:MM", end "HH:MM", days [Mon=0..Sun=6], tz } (a file path
 // is read live, its "schedule" key). Inside those hours no automatic refresh, handoff or park runs for that session (manual ones
 // still do); a due one waits until the hours end. Safety valve: at >= 90 % of the model's window it refreshes anyway and runs "note".
+// (2026-11-30) "schedule" may be a list: inside ANY of them counts (e.g. fixed owner hours plus a job's own mode file).
+// "valve": false switches the 90 % safety valve off (the session's own auto-compact handles a full context), and a
+// "Refresh now" inside the hours needs the owner's explicit order (the Mesh window / menu passes it; scripts and the API
+// without { owner: true } are refused).
 function busyOf(name, at) {
   const b = (LOCAL_NOW().busyHours || []).find(x => { try { return new RegExp(x.match, 'i').test(name); } catch { return false; } }); if (!b) return null;
-  let sc = b.schedule;
+  for (const one of [].concat(b.schedule || [])) { const r = inSchedule(one, at); if (r) return { until: r, note: Array.isArray(b.note) ? b.note : null, valve: b.valve !== false }; }
+  return null;
+}
+function inSchedule(sc, at) {
   if (typeof sc === 'string') { try { sc = JSON.parse(fs.readFileSync(sc.replace(/^~(?=\/)/, os.homedir()), 'utf8')).schedule; } catch { return null; } }
-  if (!sc || !sc.enabled || !sc.start || !sc.end) return null;
+  if (!sc || sc.enabled === false || !sc.start || !sc.end) return null;
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: sc.tz || undefined, hourCycle: 'h23', weekday: 'short', hour: '2-digit', minute: '2-digit' })
     .formatToParts(new Date(at || Date.now())).map(p => [p.type, p.value]));
   const wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(parts.weekday), cur = (+parts.hour % 24) * 60 + +parts.minute;
   const mins = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); }, a = mins(sc.start), e = mins(sc.end);
   const days = Array.isArray(sc.days) && sc.days.length ? sc.days : [0, 1, 2, 3, 4, 5, 6];
   const inside = a <= e ? days.includes(wd) && cur >= a && cur < e : (days.includes(wd) && cur >= a) || (days.includes((wd + 6) % 7) && cur < e);
-  return inside ? { until: sc.end, note: Array.isArray(b.note) ? b.note : null } : null;
+  return inside ? sc.end : null;
 }
 const EXTRA_OF = L => (L.extra || []).map(x => [new RegExp(x.match, 'i'), { handoff: x.handoff || '', verify: x.verify || '', first: x.first || '', after: x.after || '', flush: x.flush || null, cwd: x.cwd || '', verifyFiles: x.verifyFiles || [] }]);
 // and for every session: local/session-refresh.json "always": { "handoff": "...", "verify": "..." } (standing rules every generation inherits)
@@ -751,7 +758,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
       const why = dueNightly(s, now) ? 'nightly' : overUse(s); if (!why) continue;
       const busy = busyOf(s.name, now);
       if (busy) {
-        const full = s.ctx && s.ctxMax && s.ctx >= 0.9 * s.ctxMax;
+        const full = busy.valve && s.ctx && s.ctxMax && s.ctx >= 0.9 * s.ctxMax;
         if (!full) { if ((cfg.busyLogged || (cfg.busyLogged = {}))[s.name] !== today + why.slice(0, 7)) { cfg.busyLogged[s.name] = today + why.slice(0, 7); save(); log(`HOLD  ${s.name}: ${why}, but inside its working hours (until ${busy.until}): refresh waits`); } continue; }
         const text = `${s.name}: refreshed during its working hours, context ${Math.round(100 * s.ctx / s.ctxMax)}% of the window (safety valve at 90%)`;
         log(`VALVE ${text}`);
@@ -833,7 +840,10 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
       if (+p.ctxCap >= 50e3) cfg.ctxCap = +p.ctxCap; if (+p.loopCap >= 50e3) cfg.loopCap = +p.loopCap; if (+p.idleHours >= 12) cfg.idleHours = +p.idleHours;
       save(); return this.settings();
     },
-    now: sid => { const s = live(sid); if (!s) return { ok: false, err: 'session is not running here' }; return refresh(s, 'Refresh now', { manual: true }); },
+    now: (sid, opt = {}) => { const s = live(sid); if (!s) return { ok: false, err: 'session is not running here' };
+      const busy = busyOf(s.name, Date.now());
+      if (busy && !opt.owner) { log(`HOLD  ${s.name}: "Refresh now" refused inside its working hours (until ${busy.until}); only the owner's own click can`); return { ok: false, err: `${s.name} is inside its working hours (until ${busy.until}): refresh it from the Mesh window, or after ${busy.until}` }; }
+      return refresh(s, 'Refresh now', { manual: true }); },
     // a full rehearsal without the swap: handoff + new session + verification, then the new one is closed and the old one stays
     rehearse: sid => { const s = live(sid); if (!s) return { ok: false, err: 'session is not running here' }; return refresh(s, 'dry run', { dry: true, manual: true }); },
     inventory, template: TEMPLATE,

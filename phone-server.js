@@ -219,7 +219,7 @@ function createPhoneServer(ctx) {
       if (b.rehearse) return json(res, 200, await ctx.refresh.rehearse(String(b.sid || '')));
       if (b.inventory) return json(res, 200, ctx.refresh.inventory());
       if (b.unpark) return json(res, 200, await ctx.refresh.unpark(String(b.unpark)));
-      return json(res, 200, b.now ? await ctx.refresh.now(String(b.sid || '')) : ctx.refresh.set(b));
+      return json(res, 200, b.now ? await ctx.refresh.now(String(b.sid || ''), { owner: b.owner === true }) : ctx.refresh.set(b));
     }
     if (p === '/api/codemap' && ctx.codemap) return json(res, 200, await ctx.codemap.op(String(b.sid || ''), String(b.op || '')));
     if (p === '/api/orchestrator' && ctx.orchestrator) return json(res, 200, ctx.orchestrator.set(String(b.cwd || ''), String(b.orchestrator || '')));

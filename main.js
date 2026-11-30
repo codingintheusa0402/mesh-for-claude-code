@@ -1766,7 +1766,7 @@ ipcMain.handle('refresh:set', async (_e, p, onPeer) => onPeer ? peerLink.forward
 ipcMain.handle('usage:model', async (_e, name, model) => { const here = ((lastSnap && lastSnap.sessions) || []).some(s => s.name === name && !s.onPeer);
   if (!here && peerLink && peerLink.online() && ((lastSnap && lastSnap.sessions) || []).some(s => s.name === name && s.onPeer)) return peerLink.forward('POST', '/api/refresh', { session: name, model }).catch(e => ({ err: e.message }));
   return refresher.set({ session: name, model }); });
-ipcMain.handle('refresh:now', async (_e, sid) => peerSess(sid) ? peerLink.forward('POST', '/api/refresh', { now: true, sid }, undefined, 60 * 60e3).catch(e => ({ ok: false, err: e.message })) : refresher.now(sid));
+ipcMain.handle('refresh:now', async (_e, sid) => peerSess(sid) ? peerLink.forward('POST', '/api/refresh', { now: true, sid, owner: true }, undefined, 60 * 60e3).catch(e => ({ ok: false, err: e.message })) : refresher.now(sid, { owner: true }));   // a click in the window = the owner's order
 
 app.whenReady().then(async () => {
   app.setName(APP_NAME);

@@ -2,6 +2,11 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-11-30 — Working hours hold for real
+- `busyHours` entries take a list of schedules (fixed owner hours plus a job's own mode file; inside any counts), so turning the job's schedule off no longer lifts the hold.
+- `"valve": false` switches the 90 % safety valve off for that entry: no refresh at all inside its hours.
+- **Refresh now** inside a session's working hours runs only from the Mesh window (the owner's click). `/api/refresh` with `now` and no `owner: true` is refused and logged.
+
 ## 2026-11-30 — Privacy key (⌥M), and questions with descriptions in rooms
 - **⌥M** takes every hidden chat off the screen: the Hidden row, their terminal tabs, their grid cells and any split they were in, and jumps to the app's own session's terminal. ⌥M again brings them back. Kept after a reload.
 - **Questions with several answers** (Claude Code's AskUserQuestion: numbered options, each with a description under it, sometimes several questions in tabs) now show in the session's room as a choice card, with each option's description under its button. The descriptions used to end the list after the first option, so no card showed. "Type something." is not a button; the next question and the Submit step show as the next card.
