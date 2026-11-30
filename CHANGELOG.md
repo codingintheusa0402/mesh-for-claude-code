@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-11-30 — Header pills in your order
+- Press and drag a pill in the header (a switch group such as Vacation · Autopilot ON · ⏱, the working / idle counts, Week / Extra usage, the memory pills) to another place: the others slide aside, and the order is kept across redraws, restarts and updates. A pill that is new or never moved keeps its own place; a plain click still clicks.
+
 ## 2026-11-30 — Working hours hold for real
 - `busyHours` entries take a list of schedules (fixed owner hours plus a job's own mode file; inside any counts), so turning the job's schedule off no longer lifts the hold.
 - `"valve": false` switches the 90 % safety valve off for that entry: no refresh at all inside its hours.

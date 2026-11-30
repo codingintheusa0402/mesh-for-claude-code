@@ -343,7 +343,7 @@ Notes:
 
 ## Keyboard
 
-⌘1/2/3 Mesh/Split/Grid · ⌥M privacy key (hidden chats leave the screen; again to bring them back) · ⌘T new session · ⌘B broadcast · ⌘P pixel mode · ⌘4–9 switch terminal tabs
+⌘1/2/3 Mesh/Split/Grid · drag a header pill to reorder · ⌥M privacy key (hidden chats leave the screen; again to bring them back) · ⌘T new session · ⌘B broadcast · ⌘P pixel mode · ⌘4–9 switch terminal tabs
 
 
 - **Claude or Ollama.** New session → Runs on: Claude, or an open model through [Ollama](https://ollama.com) (local, or cloud after `ollama signin`). It is the same Claude Code in the same terminal, started with `ollama launch claude`; Remote Control stays off for these sessions. To move a running session, right-click it and choose Switch to Ollama… or Switch to Claude: it ends and resumes as the same conversation, and stays on that engine when resumed later. Scripts it starts in its shell follow it. New session also offers Hermes Agent (see below). Every engine switch is logged with who made it in `engine-switches.jsonl` in the app's data folder; `/api/resume` refuses an engine change that doesn't say where it came from.

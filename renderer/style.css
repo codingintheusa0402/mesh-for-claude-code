@@ -807,3 +807,14 @@ body.simple .bcard.b-waiting { animation: bBlinkWarn 1.6s steps(1, end) infinite
 
 /* privacy key (⌥M, privacy-key.js): hidden chats' tabs and terminals leave the screen */
 body.cover .tab.priv, body.cover .term.priv { display: none !important; }
+
+/* header pills in your order (header-order.js): switch groups and status pills share one row and can be dragged */
+#topScroll > .pillrow { display: flex; gap: 6px; align-items: center; flex: none; -webkit-app-region: no-drag; }
+#pillRow > :where(#swBar, #health) { display: contents; }
+#pillRow > #swBar > .swgrp, #pillRow > #health > .hpill { transition: transform .22s cubic-bezier(.2,.8,.2,1); touch-action: none; }
+#pillRow.hdrag { cursor: grabbing; }
+#pillRow.hdrag * { cursor: grabbing !important; }
+#pillRow .hdr-lift { transition: none !important; z-index: 2; position: relative; box-shadow: 0 6px 18px rgba(0,0,0,.35); border-radius: 999px; background-color: var(--panel, #17171c) !important; }
+body.chat-theme #pillRow .hdr-lift { background-color: var(--ct-list, #1e1e1e) !important; }
+body.simple #pillRow > #swBar > .swgrp, body.simple #pillRow > #health > .hpill { transition: none; }
+@media (prefers-reduced-motion: reduce) { #pillRow > #swBar > .swgrp, #pillRow > #health > .hpill { transition: none; } }
