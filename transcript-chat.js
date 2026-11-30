@@ -12,7 +12,7 @@ const { autoBy } = require('./auto-prompts');
 const os = require('os');
 const path = require('path');
 
-const MAX_BYTES = 2 * 1024 * 1024, MAX_WINDOW = 32 * 1024 * 1024, MAX_GROW = 8 * 1024 * 1024, MAX_TEXT = 4000;
+const MAX_BYTES = 2 * 1024 * 1024, MAX_WINDOW = 32 * 1024 * 1024, MAX_GROW = 8 * 1024 * 1024, MAX_TEXT = 12000;
 const cache = new Map();   // file → { size, out }
 
 // one line per tool call: its name and the most telling bit of its input
@@ -21,6 +21,33 @@ function toolLine(b) {
   const pick = i.description || i.command || i.file_path || i.path || i.pattern || i.query || i.url || i.skill || i.prompt || i.subject || '';
   const s = String(typeof pick === 'string' ? pick : JSON.stringify(pick)).replace(/\s+/g, ' ').trim();
   return s ? name + '  ' + s.slice(0, 140) : name;
+}
+
+// what kind of step a tool call is, for the room's one-line summary of a run ("Ran 5 commands, read 2 files")
+function toolKind(n) {
+  n = String(n || '');
+  if (n === 'Bash' || n === 'BashOutput' || n === 'Monitor') return 'cmd';
+  if (n === 'Read' || n === 'NotebookRead') return 'read';
+  if (n === 'Edit' || n === 'Write' || n === 'MultiEdit' || n === 'NotebookEdit') return 'edit';
+  if (n === 'Grep' || n === 'Glob' || n === 'ToolSearch') return 'find';
+  if (n === 'SendMessage' || n === 'CrossSessionMessage') return 'msg';
+  if (n === 'Agent' || n === 'Task' || n === 'Workflow') return 'agent';
+  if (n === 'WebSearch' || n === 'WebFetch') return 'web';
+  return 'tool';
+}
+// files the session sent you (SendUserFile, 2026-12-01): shown as its message, like the iPhone app does, with the
+// caption as the text, pictures as pictures and every other file (a video too) as a card
+function sentFiles(i) {
+  i = i || {}; const ps = (Array.isArray(i.files) ? i.files : [i.file_path || i.path]).filter(p => typeof p === 'string' && p);
+  if (!ps.length) return null;
+  const imgs = [], files = [];
+  for (const p0 of ps.slice(0, 20)) {
+    const p = expand(p0); let st = null; try { st = fs.statSync(p); } catch { }
+    if (st && st.isFile() && IMG_EXT.test(p)) imgs.push({ key: 'f:' + p });
+    else files.push({ p, name: path.basename(p), size: st && st.isFile() ? st.size : -1, ...(VID_EXT.test(p) ? { vid: 1 } : {}) });
+  }
+  const x = String(i.caption || i.message || '').trim().slice(0, MAX_TEXT);
+  return { x, ...(imgs.length ? { imgs } : {}), ...(files.length ? { files } : {}), sent: 1 };
 }
 
 // a prompt's text and the indexes of its image blocks
@@ -36,7 +63,7 @@ function userText(c) {
   return { x: parts.join('\n'), imgs };
 }
 
-const IMG_EXT = /\.(png|jpe?g|gif|webp|heic|bmp|tiff?)$/i, PASTE_RE = /[\\/]claude-mesh-paste[\\/]/;
+const IMG_EXT = /\.(png|jpe?g|gif|webp|heic|bmp|tiff?)$/i, VID_EXT = /\.(mp4|mov|m4v|webm)$/i, PASTE_RE = /[\\/]claude-mesh-paste[\\/]/;
 const HOME = os.homedir();
 const expand = p => p.replace(/^~(?=\/)/, HOME);
 // whitespace-separated tokens, quoted ones kept whole, with their positions
@@ -107,7 +134,11 @@ function parseLines(lines, out) {
     if (j.type === 'attachment' && j.attachment && j.attachment.type === 'queued_command' && !j.isSidechain) {
       const a = j.attachment, x = typeof a.prompt === 'string' ? a.prompt.trim() : userText(a.prompt).x.trim();
       if (x && (!a.commandMode || a.commandMode === 'prompt') && !/^\s*<(system-reminder|task-notification|bash-|cross-session-message|local-command)/.test(x))
-        { const t = Date.parse(a.timestamp || j.timestamp) || 0, by = autoBy(x, t); out.push({ id: j.uuid || String(out.length), t, k: 'u', x: x.slice(0, MAX_TEXT), ...(by ? { auto: by } : {}) }); }
+        { const t = Date.parse(a.timestamp || j.timestamp) || 0, by = autoBy(x, t), item = { id: j.uuid || String(out.length), t, k: 'u', x, ...(by ? { auto: by } : {}) };
+          // its attached pictures and files too (2026-12-01): a prompt sent while the session was busy showed raw paths
+          const at = attachments(x.replace(/\[Image #\d+\]/g, '').replace(/[ \t]{2,}/g, ' ').trim());
+          if (at) { item.x = at.x; if (at.imgs.length) item.imgs = at.imgs; if (at.files.length) item.files = at.files; }
+          item.x = item.x.slice(0, MAX_TEXT); if (item.x || item.imgs || item.files) out.push(item); }
       continue;
     }
     if ((j.type !== 'user' && j.type !== 'assistant') || j.isSidechain || j.isCompactSummary || !j.message) continue;
@@ -138,7 +169,8 @@ function parseLines(lines, out) {
       cs.forEach((b, i) => {
         if (!b) return;
         if (b.type === 'text' && b.text && b.text.trim()) out.push({ id: id + ':' + i, t, k: 'a', x: b.text.trim().slice(0, MAX_TEXT) });
-        else if (b.type === 'tool_use') out.push({ id: id + ':' + i, t, k: 'tool', x: toolLine(b) });
+        else if (b.type === 'tool_use' && b.name === 'SendUserFile') { const f = sentFiles(b.input); if (f) out.push({ id: id + ':' + i, t, k: 'a', ...f }); }
+        else if (b.type === 'tool_use') out.push({ id: id + ':' + i, t, k: 'tool', x: toolLine(b), c: toolKind(b.name) });
       });
     }
   }
@@ -197,4 +229,18 @@ function mediaFor(file, key, full) {
   return r;
 }
 
-module.exports = { chatFor, mediaFor, fileImage, attachments };
+// a video's first frame for its card (macOS Quick Look via Electron), only for a video one of the chat items names
+const posters = new Map();
+async function posterFor(file, p) {
+  p = expand(String(p || '')); if (!VID_EXT.test(p) || !file) return null;
+  if (!chatFor(file, 400).some(m => (m.files || []).some(f => f.p === p))) return null;
+  let st; try { st = fs.statSync(p); } catch { return null; } if (!st.isFile()) return null;
+  const ck = p + '|' + st.mtimeMs; if (posters.has(ck)) return posters.get(ck);
+  let r = null;
+  try { const { nativeImage } = require('electron'), img = await nativeImage.createThumbnailFromPath(p, { width: 480, height: 480 });
+    if (!img.isEmpty()) { const { width: w, height: h } = img.getSize(); r = { url: 'data:image/jpeg;base64,' + img.toJPEG(78).toString('base64'), w, h }; } } catch { }
+  posters.set(ck, r); if (posters.size > 60) posters.delete(posters.keys().next().value);
+  return r;
+}
+
+module.exports = { chatFor, mediaFor, fileImage, attachments, posterFor };

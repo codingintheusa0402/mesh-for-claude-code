@@ -40,6 +40,8 @@
 
   // ---------- small helpers ----------
   const SVG = {
+    run: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 10l3 2.5L7 15M12.5 15.5h4.5"/></svg>',
+    play: '<svg viewBox="0 0 24 24" class="fill"><path d="M8 5.5v13l11-6.5z"/></svg>',
     search: '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5l5 5"/></svg>',
     person: '<svg viewBox="0 0 24 24" class="fill"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5z"/></svg>',
     term: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 10l3 2.5L7 15M12.5 15.5h4.5"/></svg>',
@@ -385,6 +387,19 @@
     R.pending = R.pending.filter(p => !p.failed ? Date.now() - p.t < 60000 && !items.some(m => m.k === 'u' && m.t >= p.t - 5000 && same(m, p)) : Date.now() - p.t < 10 * 60e3);
     draw(R, false);
   }
+  // "Ran 15 commands, read 3 files, messaged 1 other session": what a run of tool calls did, biggest kinds first
+  const RUN_WORDS = { cmd: ['ran', 'command', 'commands'], read: ['read', 'file', 'files'], edit: ['edited', 'file', 'files'],
+    find: ['searched', 'time', 'times'], msg: ['messaged', 'other session', 'other sessions'], agent: ['started', 'helper', 'helpers'],
+    web: ['looked up', 'web page', 'web pages'], tool: ['used', 'tool', 'tools'] };
+  function runSummary(run) {
+    const n = {}; for (const x of run) { const c = x.c || (x.x === 'Interrupted' ? 'stop' : 'tool'); n[c] = (n[c] || 0) + 1; }
+    const parts = Object.entries(n).filter(([c]) => c !== 'stop').sort((a, b) => b[1] - a[1]).slice(0, 3)
+      .map(([c, k]) => { const w = RUN_WORDS[c] || RUN_WORDS.tool; return `${w[0]} ${k} ${k === 1 ? w[1] : w[2]}`; });
+    const rest = Object.entries(n).filter(([c]) => c !== 'stop').sort((a, b) => b[1] - a[1]).slice(3).reduce((a, [, k]) => a + k, 0);
+    if (rest) parts.push(`${rest} more`);
+    let t = parts.join(', '); if (n.stop) t = t ? t + ' · interrupted' : 'Interrupted';
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
   function draw(R, force) {
     const s = sessions().find(x => x.sid === R.sid); if (!s) return;
     const all = parts(R.items.concat(R.pending)), keys = all.map(m => m.id + (m.failed ? '!' : '')).join('|') + '#' + [...R.open].join(',');
@@ -401,12 +416,12 @@
       const day = m.t ? new Date(m.t).toDateString() : lastDay;
       if (day !== lastDay && m.t) { out.push(`<div class="cr-day"><span>${esc(fmtDay(m.t))}</span></div>`); lastDay = day; }
       if (m.k === 'tool') {
-        // a run of tool calls: one grey line each, a long run folded after three
+        // a run of tool calls: one line that says what it did, like the iPhone app ("Ran 5 commands, read 2 files ›");
+        // a click opens the run, one grey line per call (2026-12-01)
         let j = i; while (all[j + 1] && all[j + 1].k === 'tool') j++;
-        const run = all.slice(i, j + 1), key = run[0].id, open = R.open.has(key) || run.length <= 4;
-        const show = open ? run : run.slice(0, 3);
-        for (const x of show) out.push(`<div class="cr-sys${animate && !prev.has(x.id) ? ' neu' : ''}"><span title="${esc(x.x)}">${esc(x.x)}</span></div>`);
-        if (!open) out.push(`<div class="cr-sys more" data-open="${esc(key)}"><span>+ ${run.length - 3} more tool calls</span></div>`);
+        const run = all.slice(i, j + 1), key = run[0].id, open = R.open.has(key);
+        out.push(`<div class="cr-run${open ? ' open' : ''}${animate && !prev.has(run[run.length - 1].id) ? ' neu' : ''}" data-run="${esc(key)}"><span>${SVG.run || ''}${esc(runSummary(run))}<b class="cr-run-ch">›</b></span></div>`);
+        if (open) for (const x of run) out.push(`<div class="cr-sys"><span title="${esc(x.x)}">${esc(x.x)}</span></div>`);
         i = j; continue;
       }
       // a prompt typed by automation (Autopilot wake-up, Mesh refresh, a relay): a quiet notice in the middle, not your bubble
@@ -426,7 +441,9 @@
       if (m.part === 'img') { inner = imgGrid(R, s, m); kind = ' pic'; }
       else if (m.part === 'file') { inner = fileCard(m.f); kind = ' att'; }
       else {
-        const long = m.x.length > 900 && !R.open.has(m.id), cut = long ? m.x.slice(0, 700).replace(/\s+\S*$/, '') + '…' : m.x;
+        // a long reply folds at a paragraph break (never inside a table), "See more" opens it
+        const long = m.x.length > 2400 && !R.open.has(m.id), br = long ? m.x.lastIndexOf('\n\n', 1800) : -1;
+        const cut = long ? (br > 600 ? m.x.slice(0, br) : m.x.slice(0, 1600).replace(/\s+\S*$/, '') + '…') : m.x;
         const body = m.k === 'a' && typeof mdToHtml === 'function' ? mdToHtml(cut) : esc(cut);
         const more = long ? `<div class="cr-more" data-open="${esc(m.id)}">See more</div>` : '';
         inner = `<div class="cr-bub${m.k === 'a' ? ' md' : ''}">${body}${more}</div>`;
@@ -465,12 +482,20 @@
       return `<img class="cr-pic" data-key="${esc(x.key)}" data-mid="${esc(m.id)}" data-i="${i}" alt=""${r ? ` src="${r.url}"` : ''}>`; }).join('') + '</div>';
   }
   function fileCard(f) {
+    // a video (sent by the session): its first frame with a play button and its name, like the iPhone app; a click plays it
+    if (f.vid) return `<div class="cr-vid${f.size < 0 ? ' gone' : ''}" data-vp="${esc(f.p)}" title="${esc(f.p)}"><div class="cr-vid-pic"><img alt=""><i class="cr-vid-play">${SVG.play || '▶'}</i></div>`
+      + `<span class="cr-fmeta"><b>${esc(f.name)}</b><small>${esc(ftype(f.name).t)} · ${esc(fmtSize(f.size))}</small></span></div>`;
     const ft = ftype(f.name);
     return `<div class="cr-file${f.size < 0 ? ' gone' : ''}" data-fp="${esc(f.p)}" title="${esc(f.p)}"><i class="cr-ficon" style="--fc:${ft.c}" title="${esc(ft.t)}">${SVG.doc}</i>`
       + `<span class="cr-fmeta"><b>${esc(f.name)}</b><small>${esc(fmtSize(f.size))}</small></span></div>`;
   }
   // fetch the pictures that aren't loaded yet (one call each; main caches them too)
   function loadPics(R, s) {
+    if (!s.onPeer && window.api.chatPoster) for (const v of R.msgs.querySelectorAll('.cr-vid:not(.gone):not([data-ld])')) {
+      v.dataset.ld = 1; const k = 'poster|' + v.dataset.vp, c = media.get(k), img = v.querySelector('img');
+      if (c) { img.src = c.url; v.classList.add('has'); continue; }
+      window.api.chatPoster(s.sid, v.dataset.vp).then(r => { if (r && r.url) { media.set(k, r); img.src = r.url; v.classList.add('has'); } }).catch(() => { });
+    }
     for (const img of R.msgs.querySelectorAll('img.cr-pic:not([src])')) {
       const k = img.dataset.key, local = k.startsWith('local:');
       const p = local ? window.api.chatThumb(k.slice(6)) : window.api.chatMedia(s.sid, k, false);
@@ -533,6 +558,12 @@
     if (pk || rt || mo) { const R = [...rooms.values()].find(r => r.el.contains(pk || rt || mo)); if (!R) return;
       if (mo) { mo.previousElementSibling.classList.remove('long'); mo.remove(); return; }
       return pk ? pickChoice(R, +pk.dataset.pick) : retrySend(R, rt.dataset.retry); }
+    const vid = e.target.closest('.chatroom .cr-vid'), run = e.target.closest('.chatroom .cr-run');
+    if (vid || run) { const R = [...rooms.values()].find(r => r.el.contains(vid || run)); if (!R) return;
+      if (run) { const k = run.dataset.run; if (R.open.has(k)) R.open.delete(k); else R.open.add(k); return draw(R, true); }
+      const s = sessions().find(x => x.sid === R.sid);
+      if (vid.classList.contains('gone')) return toast('파일 없음'); if (s && s.onPeer) return toast(`This video is on ${s.hostLabel || 'the other Mac'}`);
+      return window.api.chatPlay(R.sid, vid.dataset.vp).then(ok => ok || toast("Couldn't open the video")); }
     const pic = e.target.closest('.chatroom img.cr-pic'), card = e.target.closest('.chatroom .cr-file'), o = e.target.closest('.chatroom [data-open]');
     if (!pic && !card && !o) return;
     const R = [...rooms.values()].find(r => r.el.contains(pic || card || o)); if (!R) return;

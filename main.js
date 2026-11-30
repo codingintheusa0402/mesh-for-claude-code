@@ -1470,6 +1470,13 @@ ipcMain.handle('chat:media', (_e, sid, key, full) => { sid = String(sid || ''); 
   const s = liveSession(sid); return peerLink && ((s && s.onPeer) || (!s && peerLink.owns(sid)))
   ? peerLink.forward('GET', '/api/chat-media', undefined, { sid, key: String(key || ''), ...(full ? { full: '1' } : {}) }, 20000).catch(() => null) : chatMedia.mediaFor(core.findTranscript(sid), key, full); });
 ipcMain.handle('chat:thumb', (_e, p) => chatMedia.fileImage(p, false));
+// a video the session sent (SendUserFile): its first frame for the card, and a click plays it in the Mac's player; only
+// a video that one of this session's chat items names (2026-12-01)
+ipcMain.handle('chat:poster', (_e, sid, p) => { sid = String(sid || ''); if (isView(sid) || onPeerSid(sid)) return null; return chatMedia.posterFor(core.findTranscript(sid), p); });
+ipcMain.handle('chat:play', async (_e, sid, p) => { sid = String(sid || ''); if (isView(sid) || onPeerSid(sid)) return false;
+  const f = core.findTranscript(sid); p = String(p || '');
+  if (!f || !chatMedia.chatFor(f, 400).some(m => (m.files || []).some(x => x.vid && x.p === p))) return false;
+  try { if (!fs.statSync(p).isFile()) return false; } catch { return false; } return (await shell.openPath(p)) === ''; });
 ipcMain.handle('chat:stat', (_e, ps) => (Array.isArray(ps) ? ps.slice(0, 50) : []).map(p => { try { const st = fs.statSync(String(p)); return st.isFile() ? st.size : -1; } catch { return -1; } }));
 ipcMain.handle('chat:reveal', (_e, p) => { p = String(p || ''); try { if (fs.statSync(p).isFile()) { shell.showItemInFolder(p); return true; } } catch { } return false; });
 // ---------------- session pictures (avatars.js) ----------------

@@ -456,3 +456,39 @@ body.ct-win #toast { position: fixed; bottom: 18px; left: 50%; transform: transl
 body.ct-win #toast.show { opacity: 1; transform: translateX(-50%); }
 body.chat-theme.simple .bcard .m > span:first-child { color: var(--ct-dim) !important; font-weight: 600; }
 body.chat-theme .crc-o .crc-d { display: block; margin-top: 3px; font-size: 11.5px; font-weight: 400; color: var(--ct-dim); line-height: 1.4; }
+
+/* iPhone-app look for replies (2026-12-01): tables, numbered lists, a tool run as one line, sent videos as cards */
+body.chat-theme .cr-bub.md ol { margin: 2px 0 6px; padding-left: 20px; }
+body.chat-theme .cr-bub.md hr { border: 0; border-top: 1px solid rgba(0,0,0,.12); margin: 8px 0; }
+body.chat-theme .cr-bub.md .md-tw { overflow-x: auto; margin: 6px 0 8px; border: 1px solid rgba(0,0,0,.1); border-radius: 10px; max-width: 100%; }
+body.chat-theme .cr-bub.md table { border-collapse: collapse; width: 100%; font-size: .95em; }
+body.chat-theme .cr-bub.md th, body.chat-theme .cr-bub.md td { padding: 7px 12px; text-align: left; vertical-align: top; border-top: 1px solid rgba(0,0,0,.08); }
+body.chat-theme .cr-bub.md thead th { border-top: 0; font-weight: 600; }
+body.chat-theme .cr-bub.md tbody tr:first-child td { border-top: 1px solid rgba(0,0,0,.14); }
+body.chat-theme .cr-run { margin: 4px 0; padding-left: 46px; }
+body.chat-theme .cr-run span { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font-size: 12.5px; color: #5f6e7d; padding: 3px 10px 3px 6px; border-radius: 8px; max-width: 100%; }
+body.chat-theme .cr-run span:hover { background: rgba(0,0,0,.06); }
+body.chat-theme .cr-run svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; }
+body.chat-theme .cr-run-ch { font-weight: 400; font-size: 15px; line-height: 1; transition: transform .15s; }
+body.chat-theme .cr-run.open .cr-run-ch { transform: rotate(90deg); }
+body.chat-theme .cr-run + .cr-sys, body.chat-theme .cr-run ~ .cr-sys { text-align: left; padding-left: 52px; }
+body.chat-theme .cr-vid { flex: none; width: 200px; max-width: 100%; background: #fff; border-radius: 12px; overflow: hidden; cursor: pointer; }
+body.chat-theme .cr-vid-pic { position: relative; height: 150px; background: #e6e8eb; display: grid; place-items: center; }
+body.chat-theme .cr-vid-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
+body.chat-theme .cr-vid.has .cr-vid-pic img { display: block; }
+body.chat-theme .cr-vid-play { position: relative; width: 40px; height: 40px; border-radius: 50%; background: rgba(0,0,0,.45); display: grid; place-items: center; color: #fff; }
+body.chat-theme .cr-vid-play svg { width: 18px; height: 18px; fill: currentColor; margin-left: 2px; }
+body.chat-theme .cr-vid .cr-fmeta { display: flex; flex-direction: column; padding: 8px 12px 10px; min-width: 0; }
+body.chat-theme .cr-vid .cr-fmeta b { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.chat-theme .cr-vid .cr-fmeta small { color: #8a96a3; font-size: 11.5px; }
+body.chat-theme .cr-vid.gone { cursor: default; opacity: .6; }
+body.chat-theme.ct-dark .cr-bub.md hr { border-top-color: rgba(255,255,255,.14); }
+body.chat-theme.ct-dark .cr-bub.md .md-tw { border-color: rgba(255,255,255,.12); }
+body.chat-theme.ct-dark .cr-bub.md th, body.chat-theme.ct-dark .cr-bub.md td { border-top-color: rgba(255,255,255,.08); }
+body.chat-theme.ct-dark .cr-bub.md tbody tr:first-child td { border-top-color: rgba(255,255,255,.16); }
+body.chat-theme.ct-dark .cr-run span { color: #a8a8a8; }
+body.chat-theme.ct-dark .cr-run span:hover { background: rgba(255,255,255,.07); }
+body.chat-theme.ct-dark .cr-vid { background: #3a3a3a; }
+body.chat-theme.ct-dark .cr-vid-pic { background: #2c2c2c; }
+body.chat-theme .cr-bub.md th, body.chat-theme .cr-bub.md td { word-break: keep-all; overflow-wrap: anywhere; min-width: 3.2em; }
+body.chat-theme .cr-bub.md th { white-space: nowrap; }

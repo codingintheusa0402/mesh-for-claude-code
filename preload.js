@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('api', {
   chatChoice: sid => ipcRenderer.invoke('chat:choice', sid), chatChoose: (sid, i, label) => ipcRenderer.invoke('chat:choose', sid, i, label),
   chatMedia: (sid, key, full) => ipcRenderer.invoke('chat:media', sid, key, !!full),
   chatThumb: p => ipcRenderer.invoke('chat:thumb', p),
+  chatPoster: (sid, p) => ipcRenderer.invoke('chat:poster', sid, p),
+  chatPlay: (sid, p) => ipcRenderer.invoke('chat:play', sid, p),
   chatStat: ps => ipcRenderer.invoke('chat:stat', ps),
   chatReveal: p => ipcRenderer.invoke('chat:reveal', p),
   themeState: mode => ipcRenderer.send('theme:state', mode),          // 'default' | 'light' | 'dark' | 'system'
