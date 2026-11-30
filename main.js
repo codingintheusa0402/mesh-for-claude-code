@@ -490,8 +490,45 @@ async function hermesSend(pane, text) {
   return { ok: true, out: 'tmux' };
 }
 // what is typed into a Claude Code session's input box in a tmux pane and not sent ('' = empty; its hint is dim)
+// A choice the session is waiting on (2026-11-30): Claude Code's pick-one lists (a held message from another session, a
+// permission question, a plan approval) mark the highlighted option with "❯" + a plain space, the same mark as the input
+// box, so it read as typed text and every send failed with "its input box already has unsent text". While such a list is
+// up the input box is gone. Returns { title, body, options: [label], at: highlighted index } or null.
+function paneChoiceText(out) {
+  const L = out.split('\n').map(l => l.replace(/\s+$/, ''));
+  if (L.some(l => /^\s*\u276f\u00a0/.test(l))) return null;                        // the input box is showing: no list
+  let k = -1; for (let i = L.length - 1; i >= 0; i--) if (/^\s*\u276f (?![\u25ef\u25cf\u25cb\u25c9])\S/.test(L[i])) { k = i; break; }
+  if (k < 0) return null;
+  const col = L[k].indexOf('\u276f'), isOpt = l => l.length > col + 2 && /^\s*$/.test(l.slice(0, col)) && (l[col] === '\u276f' || l[col] === ' ') && l[col + 1] === ' ' && /\S/.test(l[col + 2]);
+  let a = k, b = k; while (a > 0 && isOpt(L[a - 1])) a--; while (b < L.length - 1 && isOpt(L[b + 1])) b++;
+  // a line continuing an option's text is indented further: keep only lines that start at the option column
+  const opts = []; let at = 0;
+  for (let i = a; i <= b; i++) { if (L[i][col] === '\u276f') at = opts.length; opts.push(L[i].slice(col + 2).replace(/^\d+\.\s+/, '').trim()); }
+  if (opts.length < 2 || opts.length > 9) return null;
+  const above = []; for (let i = a - 1; i >= 0 && above.length < 24; i--) { const t = L[i].replace(/^\s+/, '');
+    if (/^[\u2500\u2501\u2550]{6,}$/.test(t)) { if (above.length) break; continue; }    // the list's solid top border: the start
+    if (/^[\u254c\u2504\-. ]{6,}$/.test(t)) continue;                                    // dashed rules inside it
+    above.unshift(t.replace(/^[\u2502|]\s?/, '')); }
+  while (above.length && !above[0]) above.shift(); while (above.length && !above[above.length - 1]) above.pop();
+  const title = above.length ? above.shift() : 'The session is asking';
+  return { title: title.slice(0, 200), body: above.join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1600), options: opts.map(o => o.slice(0, 160)), at };
+}
+function paneChoice(pane) {
+  let out = ''; try { out = execFileSync(TMUX, ['capture-pane', '-p', '-t', pane], { timeout: 5000, env: TMUX_ENV }).toString(); } catch { return null; }
+  return paneChoiceText(out);
+}
+// pick option i: move the highlight there with the arrow keys, then Enter; checks the list is still the same one
+async function paneChoose(pane, i, label) {
+  const c = paneChoice(pane); if (!c) return { ok: false, err: 'the question is gone' };
+  if (!(i >= 0 && i < c.options.length) || (label && c.options[i] !== label)) return { ok: false, err: 'the options changed, look again' };
+  const d = i - c.at; for (let n = 0; n < Math.abs(d); n++) { tmuxKeys(pane, d > 0 ? 'Down' : 'Up'); await new Promise(r => setTimeout(r, 60)); }
+  await new Promise(r => setTimeout(r, 120));
+  const c2 = paneChoice(pane); if (!c2 || c2.at !== i) return { ok: false, err: "couldn't move to that option" };
+  tmuxKeys(pane, 'Enter'); return { ok: true };
+}
 function claudeDraft(pane) {
   let out = ''; try { out = execFileSync(TMUX, ['capture-pane', '-p', '-e', '-t', pane], { timeout: 5000, env: TMUX_ENV }).toString(); } catch { return ''; }
+  if (paneChoiceText(out.replace(/\x1b\[[\d;]*m/g, ''))) return '';                // a pick-one list, not typed text
   // the prompt line is "❯" + a no-break space; a background agent list below the box also marks its selected row with
   // "❯ ◯ name…" (a plain space), which once read as typed text and blocked every relay to that session (2026-11-15)
   const lines = out.split('\n').reverse(), bare = l => l.replace(/\x1b\[[\d;]*m/g, '');
@@ -527,6 +564,7 @@ async function sendToSession(sid, text, opts = {}) {
   if (s.kind === 'hermes' && s.hermesPane) return hermesSend(s.hermesPane, text);
   // a Claude session in tmux: never mix into a half-typed message of yours (waits up to 2 minutes for the box to be empty)
   if (s.pane && !s.owner) { const ag = paneAgent(s.pane); if (ag) return { ok: false, err: `its input box is on sub-agent @${ag}: switch it back to the main conversation first` }; }
+  if (s.pane && !s.owner && paneChoice(s.pane)) return { ok: false, err: 'it is waiting for you to pick an option (shown in its room)' };
   if (s.pane && !s.owner) clearPasteJunk(s.pane);
   if (s.pane && !s.owner) for (let i = 0; claudeDraft(s.pane); i++) { if (i >= (opts.now ? 0 : 119)) return { ok: false, err: opts.now ? 'its input box already has unsent text (open its terminal view and clear it)' : 'unsent text in its input box: not mixing into it' }; await new Promise(r => setTimeout(r, 1000)); }
   if (s.owner) return ctlSend(s.owner, text, true);
@@ -606,7 +644,7 @@ const UI_ITEMS = [
   ['models', 'Model usage chips'], ['cal', "Today's calendar"], ['counts', 'Session counts (working / idle / API errors)'],
   ['versions', 'Version warning'], ['left', 'Usage left (session / week / credits)'], ['mem', 'Memory (this Mac / other Mac)'], ['viewSeg', 'Mesh / Split / Grid switch'],
   ['simple', 'Simple mode button'], ['sched', 'Schedules button'], ['vnc', 'Screen Share button'], ['phone', 'iPhone button'],
-  ['bell', 'Notifications bell'], null, ['side', 'Sessions sidebar'], ['panel', 'Session details panel'], ['usage', 'Usage card under the star'],
+  ['bell', 'Notifications bell'], ['swvac', 'Switch: vacation pill'], ['swpill', 'Switch: ON/OFF button'], ['swcd', 'Switch: next-check countdown'], null, ['side', 'Sessions sidebar'], ['panel', 'Session details panel'], ['usage', 'Usage card under the star'],
 ];
 // View menu → "Mesh" toggles for the mesh's features (same ui.json; renderer → viz.hideFx, checked by viz.off(key))
 const MESH_ITEMS = [
@@ -1032,6 +1070,13 @@ app.whenReady().then(async () => {
   if (response === 0) runSetup(); else try { fs.writeFileSync(skipF, r); } catch { }
 });
 ipcMain.handle('ui:hidden', () => uiHidden);
+// hide / show one header item from its right-click menu (same ui.json as View ▸ Show, so it survives updates and restarts)
+ipcMain.handle('ui:setHidden', (_e, key, hide) => {
+  if (!UI_ITEMS.some(it => it && it[0] === key)) return uiHidden;
+  if (hide) uiHidden[key] = true; else delete uiHidden[key];
+  try { fs.writeFileSync(UI_FILE, JSON.stringify(uiHidden)); } catch { }
+  win && win.webContents.send('ui:hidden', uiHidden); buildMenu(); return uiHidden;
+});
 ipcMain.handle('vnc:open', (_e, host) => /^[\w.-]+$/.test(String(host || '')) ? shell.openExternal('vnc://' + host) : false);
 ipcMain.handle('home', () => HOME);
 
@@ -1329,6 +1374,7 @@ function initPhone() {
     details: sid => sessionDetails(sid),
     stamps: sid => stampsFor(core.findTranscript(sid)),
     chat: (sid, n) => require('./transcript-chat').chatFor(core.findTranscript(sid), n),
+    choice: sid => choiceOf(sid), choose: (sid, i, label) => chooseIn(sid, i, label),
     chatMedia: (sid, key, full) => require('./transcript-chat').mediaFor(core.findTranscript(sid), key, full),
     usage: usageBoard,
     folders: () => { const o = {}; for (const [sid, f] of Object.entries(localFolders())) { const r = folderMirror.relOf(f.path); if (r) o[sid] = r; } return o; },
@@ -1367,6 +1413,14 @@ const { chatFor } = require('./transcript-chat');
 ipcMain.handle('chat:get', (_e, sid, n) => { sid = String(sid || ''); if (isView(sid)) return null;   // view-only machine: no transcripts
   const s = liveSession(sid); return peerLink && ((s && s.onPeer) || (!s && peerLink.owns(sid)))
   ? peerLink.forward('GET', '/api/chat', undefined, { sid, n: String(+n || 150) }).catch(() => null) : chatFor(core.findTranscript(sid), n); });
+// a choice the session is waiting on (paneChoice), and picking one; a session on the other Mac goes there
+const choiceOf = sid => { const s = liveSession(sid); return s && s.pane && !s.owner ? paneChoice(s.pane) : null; };
+const chooseIn = (sid, i, label) => { const s = liveSession(sid); return s && s.pane && !s.owner ? paneChoose(s.pane, +i, label) : { ok: false, err: 'not a terminal session' }; };
+const onPeerSid = sid => { const s = liveSession(sid); return peerLink && ((s && s.onPeer) || (!s && peerLink.owns(sid))); };
+ipcMain.handle('chat:choice', (_e, sid) => { sid = String(sid || ''); if (isView(sid)) return null;
+  return onPeerSid(sid) ? peerLink.forward('GET', '/api/choice', undefined, { sid }).catch(() => null) : choiceOf(sid); });
+ipcMain.handle('chat:choose', (_e, sid, i, label) => { sid = String(sid || ''); if (isView(sid)) return { ok: false, err: 'view only' };
+  return onPeerSid(sid) ? peerLink.forward('POST', '/api/choose', { sid, i, label }).catch(e => ({ ok: false, err: e.message })) : chooseIn(sid, i, label); });
 // its pictures (2026-11-26): a picture named by one of its chat items, scaled down (transcript-chat.js mediaFor); the
 // other Mac's through its /api/chat-media. chat:thumb = a picture you are about to send (local files only, never the API)
 // and chat:reveal shows an attached file in Finder.

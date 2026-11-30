@@ -117,6 +117,11 @@ function createPhoneServer(ctx) {
       if (remote(sid)) return json(res, 200, await peer.forward('GET', '/api/chat', undefined, { sid, n: String(n) }).catch(() => null));
       return json(res, 200, ctx.chat ? await ctx.chat(sid, n) : null);
     }
+    if (p === '/api/choice') {                                          // a pick-one question the session is waiting on (main.js paneChoice)
+      const sid = u.searchParams.get('sid') || '';
+      if (remote(sid)) return json(res, 200, await peer.forward('GET', '/api/choice', undefined, { sid }).catch(() => null));
+      return json(res, 200, ctx.choice ? ctx.choice(sid) : null);
+    }
     if (p === '/api/chat-media') {                                      // a picture in one of those messages (scaled down)
       const sid = u.searchParams.get('sid') || '', key = u.searchParams.get('key') || '', full = u.searchParams.get('full') === '1';
       if (remote(sid)) return json(res, 200, await peer.forward('GET', '/api/chat-media', undefined, { sid, key, ...(full ? { full: '1' } : {}) }, 20000).catch(() => null));
@@ -188,6 +193,7 @@ function createPhoneServer(ctx) {
       return json(res, 200, await peer.forward('POST', p, b).catch(e => ({ ok: false, err: `${peer.label()}: ${e.message}` })));
     if (p.startsWith('/api/term/') && peer && peer.ownsTerm(termId(p)))
       return json(res, 200, await (b.resize ? peer.termResize(termId(p), b.resize.cols, b.resize.rows) : peer.termWrite(termId(p), String(b.data || ''))).catch(() => ({ ok: false })));
+    if (p === '/api/choose') { if (remote(b.sid)) return json(res, 200, await peer.forward('POST', '/api/choose', b).catch(e => ({ ok: false, err: e.message }))); return json(res, 200, ctx.choose ? await ctx.choose(String(b.sid || ''), +b.i, b.label) : { ok: false }); }
     if (p === '/api/send') return json(res, 200, await ctx.sendToSession(b.sid, String(b.text || ''), { now: !!b.now, human: true }));
     if (p === '/api/interrupt') return json(res, 200, await ctx.interruptSession(b.sid));
     if (p === '/api/resume') {

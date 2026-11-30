@@ -80,12 +80,14 @@ async function renderSwitchPills() {
     const cd = paused ? `<span class="hpill swcd paused" title="${esc(`${w.label} is outside its schedule (${schedText(w.schedule)}) — right-click the pill to change`)}">Paused until ${esc(whenShort(w.nextChange, w.schedule && w.schedule.tz))}</span>`
       : ivs && w.enabled && w.lastRun ? `<span class="hpill swcd" data-id="${esc(w.id)}" title="${esc(`Next ${w.label} check (every ${ivLabel(w)})${w.scheduled ? ' · schedule ' + schedText(w.schedule) : ''} — right-click the pill to change`)}">⏱ <b></b></span>` : '';
     const vac = !w.offline && w.vacation && w.vacation.enabled && w.vacationState !== 'over' ? `<span class="hpill swvac${w.vacationActive ? ' on' : ''}" title="${esc(vacText(w))} — right-click the pill to change">${w.vacationActive ? 'Vacation · ' + esc(ivShort(w.vacationInterval)) : 'Vacation ' + esc(w.vacation.from.slice(5).replace('-', '/'))}</span>` : '';
-    return vac + `<span class="swgrp"><button class="hpill swpill ${w.offline ? 'err' : w.enabled ? 'on' : 'off'}" data-id="${esc(w.id)}" data-on="${w.enabled ? '0' : '1'}" ${w.offline ? 'disabled' : ''} title="${esc(tip + (ivs ? ` · checks every ${ivLabel(w)} (right-click to change)` : ''))}">${esc(name)} ${st}</button>${cd}</span>`;
+    return `<span class="swgrp">${vac}<button class="hpill swpill ${w.offline ? 'err' : w.enabled ? 'on' : 'off'}" data-id="${esc(w.id)}" data-on="${w.enabled ? '0' : '1'}" ${w.offline ? 'disabled' : ''} title="${esc(tip + (ivs ? ` · checks every ${ivLabel(w)} (right-click to change)` : ''))}">${esc(name)} ${st}</button>${cd}</span>`;
   }).join('');
   swState = new Map((list || []).map(w => [w.id, w]));
-  bar.querySelectorAll('.swpill:not([disabled])').forEach(b => {
-    b.onclick = () => flipSwitch(b.dataset.id, b.dataset.on === '1');
-    b.oncontextmenu = e => { const w = swState.get(b.dataset.id); if (!w || !((w.intervals && w.intervals.length) || w.hasSchedule || w.hasVacation)) return; e.preventDefault(); openIntervalMenu(b, w); };   // right-click: how often it checks
+  bar.querySelectorAll('.swpill:not([disabled])').forEach(b => { b.onclick = () => flipSwitch(b.dataset.id, b.dataset.on === '1'); });
+  // right-click any pill of the group (vacation, ON/OFF, countdown): its settings, plus Hide for each pill (2026-11-30)
+  bar.querySelectorAll('.swgrp').forEach((g, i) => {
+    const w = (list || [])[i];
+    g.oncontextmenu = e => { const p = e.target.closest('.hpill'); if (!p || !w) return; e.preventDefault(); openIntervalMenu(p, w, p.classList.contains('swvac') ? 'swvac' : p.classList.contains('swcd') ? 'swcd' : 'swpill'); };   // right-click: how often it checks
   });
   tickCountdowns();
 }
@@ -172,18 +174,25 @@ function wireVacationForm(m, w, shut) {
 // a switch's run interval (switches.js "intervals"): short form for the pill, the configured label for menus
 const ivShort = sec => !sec ? '?' : sec < 60 ? sec + 's' : sec < 3600 ? Math.round(sec / 60) + 'm' : Math.round(sec / 3600) + 'h';
 const ivLabel = w => ((w.intervals || []).find(i => i.sec === w.interval) || {}).label || ivShort(w.interval);
-function openIntervalMenu(anchor, w) {
+const SW_PILLS = [['swvac', 'Vacation pill'], ['swpill', 'ON/OFF button'], ['swcd', 'Countdown']];
+let uiHid = {};
+function openIntervalMenu(anchor, w, pill) {
   if (!w) return; let m = $('#ivMenu'); if (m) m.remove();
   m = document.createElement('div'); m.id = 'ivMenu';
   m.innerHTML = ((w.intervals || []).length ? `<div class="smHead">${esc(w.label)} · check every</div>` + w.intervals.map(i => `<button data-sec="${i.sec}" class="thRow${i.sec === w.interval ? ' cur' : ''}">${esc(i.label)}</button>`).join('') : '')
-    + (w.hasSchedule ? scheduleForm(w) : '') + (w.hasVacation ? vacationForm(w) : '');
+    + (w.hasSchedule ? scheduleForm(w) : '') + (w.hasVacation ? vacationForm(w) : '')
+    // hide this pill (and bring back hidden ones); saved like View ▸ Show
+    + `<div class="smHead swsHead">Show in the header</div>` + SW_PILLS.map(([k, l]) => `<button data-hide="${k}" class="${uiHid[k] ? '' : 'cur'}">${esc(l)}${k === pill ? ' (this one)' : ''}</button>`).join('');
   document.body.appendChild(m);
   if (w.hasSchedule) wireScheduleForm(m, w, () => shut());
   if (w.hasVacation) wireVacationForm(m, w, () => shut());
   const r = anchor.getBoundingClientRect(); m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.left)) + 'px'; m.style.top = (r.bottom + 6) + 'px';
   const shut = () => { m.remove(); removeEventListener('pointerdown', away, true); }, away = e => { if (!m.contains(e.target)) shut(); };
   addEventListener('pointerdown', away, true);
-  m.onclick = async e => { const b = e.target.closest('button[data-sec]'); if (!b) return; shut();
+  m.onclick = async e => {
+    const h = e.target.closest('button[data-hide]');
+    if (h) { shut(); const k = h.dataset.hide, hide = !uiHid[k]; await window.api.ui.setHidden(k, hide); toast(`${SW_PILLS.find(x => x[0] === k)[1]} ${hide ? 'hidden. Bring it back from this menu or View ▸ Show' : 'shown'}`); return; }
+    const b = e.target.closest('button[data-sec]'); if (!b) return; shut();
     const r = await window.api.switches.interval(w.id, +b.dataset.sec).catch(e => ({ ok: false, err: e.message }));
     renderSwitchPills(); toast(r && r.ok ? `${w.label}: checking now, then every ${ivLabel(r.state)}` : `Couldn't change it: ${(r && r.err) || 'no answer'}`); };
 }
@@ -299,7 +308,7 @@ renderDisp(); setInterval(renderDisp, 15000);
 $('#vncBtn').onclick = e => { const h = e.currentTarget.dataset.host; if (h) window.api.vncOpen(h); };
 // ---------------- today's calendar (header ribbon) ----------------
 const CAL_HOME = 'https://calendar.google.com/calendar/u/0/r';
-let calState = { status: 'idle', events: [] };
+let calState = { status: 'idle', events: [] }, calRest = [];   // calRest: what "+n" lists
 const hm = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 const inMin = ms => { const m = Math.round(ms / 60e3); return m < 60 ? `in ${m}m` : `in ${Math.floor(m / 60)}h${m % 60 ? ' ' + (m % 60) + 'm' : ''}`; };
 function renderCal() {
@@ -313,18 +322,39 @@ function renderCal() {
   const todays = (st.events || []).filter(e => !e.allDay && e.end > now);
   const allDay = (st.events || []).filter(e => e.allDay);
   if (!todays.length && !allDay.length) { el.innerHTML = `<a class="cal-item done" data-link="${CAL_HOME}">📅 Nothing else today</a>`; return; }
-  const items = todays.slice(0, 2).map((e, i) => {
+  const items = todays.slice(0, 1).map((e, i) => {   // the next event only; the rest open from "+n" (2026-11-30)
     const live = e.start <= now, soon = !live && e.start - now < 15 * 60e3, imminent = !live && e.start - now <= 5 * 60e3;   // ≤ 5 min: slow pulse
     const when = live ? `<b class="cal-now">now</b> · till ${hm(e.end)}` : `${hm(e.start)} · ${inMin(e.start - now)}`;
     const pulse = imminent ? ` style="animation-delay:-${(now % 2800) / 1000}s"` : '';          // pinned to the clock so a re-render doesn't restart it
     return `<a class="cal-item${live ? ' live' : imminent ? ' soon imminent' : soon ? ' soon' : ''}"${pulse} data-link="${esc(e.meet && (live || soon) ? e.meet : e.link || CAL_HOME)}" title="${esc(e.title)} — ${hm(e.start)}–${hm(e.end)}${e.meet ? '\nClick to join the call' : ''}">
       <span class="cal-dot" style="background:${esc(e.color || '#7c86b8')}"></span><span class="cal-t">${esc(e.title)}</span><span class="cal-w">${when}</span></a>`;
   });
-  const more = todays.length > 2 ? `<a class="cal-item more" data-link="${CAL_HOME}" title="${esc(todays.slice(2).map(e => hm(e.start) + '  ' + e.title).join('\n'))}">+${todays.length - 2}</a>` : '';
+  const rest = todays.slice(1).concat(todays.length ? allDay : []);
+  const more = rest.length ? `<button class="cal-item more" data-calmore title="${esc(rest.map(e => (e.allDay ? 'all day' : hm(e.start)) + '  ' + e.title).join('\n'))}">+${rest.length}</button>` : '';
+  calRest = rest;
   const ad = allDay.length && !todays.length ? `<a class="cal-item" data-link="${CAL_HOME}"><span class="cal-t">${esc(allDay[0].title)}</span><span class="cal-w">all day</span></a>` : '';
   el.innerHTML = items.join('') + more + ad;
 }
+// "+n": the rest of today in a dropdown under it; a row opens its event (or joins its call when it is on or close)
+
+function openCalMenu(anchor) {
+  let m = $('#calMenu'); if (m) { m.remove(); return; }
+  const now = Date.now();
+  m = document.createElement('div'); m.id = 'calMenu';
+  m.innerHTML = `<div class="smHead">Later today</div>` + calRest.map(e => {
+    const live = !e.allDay && e.start <= now, soon = !e.allDay && !live && e.start - now < 15 * 60e3;
+    const when = e.allDay ? 'all day' : live ? `now · till ${hm(e.end)}` : `${hm(e.start)}–${hm(e.end)} · ${inMin(e.start - now)}`;
+    return `<button data-link="${esc(e.meet && (live || soon) ? e.meet : e.link || CAL_HOME)}" class="calRow${live ? ' live' : ''}" title="${esc(e.title)}${e.meet ? '\nClick to join the call' : ''}"><span class="cal-dot" style="background:${esc(e.color || '#7c86b8')}"></span><span class="calRowT">${esc(e.title)}</span><span class="calRowW">${esc(when)}</span></button>`;
+  }).join('') + `<button data-link="${CAL_HOME}" class="calRow open">Open Google Calendar</button>`;
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect(); m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.right - m.offsetWidth)) + 'px'; m.style.top = (r.bottom + 6) + 'px';
+  const shut = () => { m.remove(); removeEventListener('pointerdown', away, true); removeEventListener('keydown', esc1, true); };
+  const away = e => { if (!m.contains(e.target) && !anchor.contains(e.target)) shut(); }, esc1 = e => { if (e.key === 'Escape') shut(); };
+  addEventListener('pointerdown', away, true); addEventListener('keydown', esc1, true);
+  m.onclick = e => { const a = e.target.closest('[data-link]'); if (a) { shut(); window.api.cal.open(a.dataset.link); } };
+}
 $('#cal').addEventListener('click', e => {
+  const mo = e.target.closest('[data-calmore]'); if (mo) return openCalMenu(mo);
   const b = e.target.closest('[data-cal]'), a = e.target.closest('[data-link]');
   if (b && b.dataset.cal === 'connect') return window.api.cal.connect();
   if (b && b.dataset.cal === 'enable') return window.api.cal.open(calState.enableUrl);
@@ -334,7 +364,7 @@ window.api.cal.onChange(s => { calState = s; renderCal(); });
 window.api.cal.get().then(s => { if (s) { calState = s; renderCal(); } });
 setInterval(renderCal, 30e3);                                             // countdowns and "now" move on their own
 // Window menu → Show: each unticked item adds body.hide-<key> (style.css hides it)
-function applyHidden(h) { for (const k of ['models', 'cal', 'counts', 'versions', 'left', 'mem', 'viewSeg', 'simple', 'sched', 'vnc', 'phone', 'bell', 'side', 'panel', 'usage']) document.body.classList.toggle('hide-' + k, !!(h && h[k])); viz.hideUsage = !!(h && h.usage); viz.hideFx = h || {}; }
+function applyHidden(h) { uiHid = h || {}; for (const k of ['models', 'cal', 'counts', 'versions', 'left', 'mem', 'viewSeg', 'simple', 'sched', 'vnc', 'phone', 'bell', 'side', 'panel', 'usage', 'swvac', 'swpill', 'swcd']) document.body.classList.toggle('hide-' + k, !!(h && h[k])); viz.hideUsage = !!(h && h.usage); viz.hideFx = h || {}; }
 window.api.ui.hidden().then(applyHidden); window.api.ui.onHidden(applyHidden);
 if (window.api.onCinePlay) window.api.onCinePlay(o => viz.cinePlaySoon(o));   // View ▸ Play Screen Saver / Screen Saver Stories
 // the Mac's screen locks → Simple mode (nothing animating for a Screen Sharing client); back to the mesh on unlock — only if

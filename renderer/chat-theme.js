@@ -194,6 +194,7 @@
         <span class="cr-hb ct-main" data-a="pop" title="Open in its own window (or drag its tab out of the window)">${SVG.pop}</span><span class="cr-hb ct-main" data-a="term" title="Show the terminal">${SVG.term}</span><span class="cr-hb ct-main" data-a="menu" title="Commands">${SVG.menu}</span><span class="cr-hb ct-det" data-a="dock" title="Back into the main window">${SVG.dock}</span></div>
       <div class="cr-scroll"><div class="cr-msgs"></div><div class="cr-typing" hidden></div></div>
       <button class="cr-jump" hidden title="Newest messages">${SVG.down}</button>
+      <div class="cr-choice" hidden></div>
       <div class="cr-input"><div class="cr-atts" hidden></div><div class="cr-tarow"><textarea rows="1" placeholder="메시지 입력" spellcheck="false"></textarea><button class="cr-send" disabled>전송</button></div>
         <div class="cr-bar"><span class="cr-ib" data-a="plus" title="Attach files (their paths go into the message)">${SVG.plus}</span><span class="cr-ib" data-a="emo" title="Emoji">${SVG.smile}</span><span class="cr-ib" data-a="file" title="Attach files">${SVG.file}</span>
         <span class="cr-sp"></span></div>
@@ -295,6 +296,33 @@
     R.t.el.classList.toggle('chat-room', !!shown);
     R.t.el.classList.toggle('chat-xterm', !!(on && R.sid && xtermOn[R.sid]));
   }
+  function drawChoice(R, ch) {
+    const box = R.el.querySelector('.cr-choice'); if (!box) return;
+    const key = ch ? ch.title + '|' + ch.options.join('|') + '|' + ch.at : '';
+    if (key === R.choiceKey) return; R.choiceKey = key; R.choice = ch;
+    box.hidden = !ch; if (!ch) { box.innerHTML = ''; return; }
+    const long = ch.body.length > 260;
+    box.innerHTML = `<div class="crc-h">${SVG.dot || ''}<b>${esc(ch.title)}</b><span>Waiting for your choice</span></div>`
+      + (ch.body ? `<div class="crc-b${long ? ' long' : ''}">${esc(ch.body)}</div>${long ? '<div class="crc-more">Show all</div>' : ''}` : '')
+      + `<div class="crc-o">${ch.options.map((o, i) => `<button data-pick="${i}" class="${i === ch.at ? 'hl' : ''}">${esc(o)}</button>`).join('')}</div>`;
+    if (R.stick) R.scroll.scrollTop = R.scroll.scrollHeight;
+  }
+  async function pickChoice(R, i) {
+    const ch = R.choice; if (!ch) return;
+    R.el.querySelectorAll('.cr-choice button').forEach(b => { b.disabled = true; });
+    const r = await window.api.chatChoose(R.sid, i, ch.options[i]).catch(e => ({ ok: false, err: e.message }));
+    if (!r || r.ok === false) toast("Couldn't pick it: " + ((r && r.err) || 'no answer'));
+    R.choiceKey = null; R.fetchAt = 0; setTimeout(() => refresh(R, true), 400);
+  }
+  // a message that didn't go: send it again (the bubble keeps its text and files)
+  async function retrySend(R, id) {
+    const p = R.pending.find(x => x.id === id); if (!p || !p.failed) return;
+    const s = sessions().find(x => x.sid === R.sid); if (!s) return toast('This session is not running');
+    p.failed = null; p.t = Date.now(); draw(R, true);
+    let r; try { r = await sessSend(s, p.text || p.x); } catch (e) { r = { ok: false, err: e.message }; }
+    if (r && r.ok === false) { p.failed = r.err || 'not sent'; draw(R, false); toast('Not sent: ' + (r.err || 'unknown')); }
+    R.fetchAt = 0; setTimeout(() => refresh(R, true), 700);
+  }
   async function doSend(R) {
     const typed = R.ta.value.replace(/\s+$/, ''), att = R.att.slice(); if (!typed.trim() && !att.length) return;
     const s = sessions().find(x => x.sid === R.sid); if (!s) return toast('This session is not running');
@@ -304,7 +332,7 @@
     if (s.onPeer && sendPaths.length) { const u = await window.api.peer.upload(sendPaths).catch(e => ({ err: e.message })); if (u.err) return toast("Couldn't send the file: " + u.err); sendPaths = u.paths; }
     const text = [typed, ...sendPaths.map(q)].filter(Boolean).join(' ');
     R.ta.value = ''; R.att = []; drawAtts(R);
-    const p = { id: 'p' + Date.now(), t: Date.now(), k: 'u', x: typed.trim(), pending: true,
+    const p = { id: 'p' + Date.now(), t: Date.now(), k: 'u', x: typed.trim(), text, pending: true,
       imgs: att.filter(a => a.img).map(a => ({ key: 'local:' + a.p })), files: att.filter(a => !a.img).map(a => ({ p: a.p, name: a.name, size: a.size ?? -1 })) };
     if (!p.imgs.length) delete p.imgs; if (!p.files.length) delete p.files;
     R.pending.push(p); draw(R, true);
@@ -322,7 +350,10 @@
     R.fetchAt = Date.now(); R.busy = true;
     let items = null;
     try { if (s.kind !== 'hermes' && s.engine !== 'hermes') items = await window.api.chat(s.sid, 150); } catch { }
+    // a pick-one question on its terminal (a held message, a permission ask): shown above the input box with its options
+    let ch = null; try { if (window.api.chatChoice && s.kind !== 'hermes' && !s.watchOnly) ch = await window.api.chatChoice(s.sid); } catch { }
     R.busy = false;
+    drawChoice(R, ch);
     if (!Array.isArray(items) || !items.length) items = fromLog(s);
     if (R.sid !== s.sid) return;
     R.items = items;
@@ -331,7 +362,7 @@
     // paths or [Image #n] tags, so an exact match left the sent bubble showing twice
     const norm = x => String(x || '').replace(/\[Image #\d+\]/g, ' ').replace(/"?\/\S+"?/g, ' ').replace(/\s+/g, ' ').trim();
     const same = (m, p) => { const a = norm(m.x), b = norm(p.x); return a === b || (!!b && a.startsWith(b)); };
-    R.pending = R.pending.filter(p => !p.failed ? Date.now() - p.t < 60000 && !items.some(m => m.k === 'u' && m.t >= p.t - 5000 && same(m, p)) : Date.now() - p.t < 30000);
+    R.pending = R.pending.filter(p => !p.failed ? Date.now() - p.t < 60000 && !items.some(m => m.k === 'u' && m.t >= p.t - 5000 && same(m, p)) : Date.now() - p.t < 10 * 60e3);
     draw(R, false);
   }
   function draw(R, force) {
@@ -368,7 +399,9 @@
       const firstOfRun = !(pv && pv.k === m.k && new Date(pv.t).toDateString() === day), lastOfMin = !sameMin(m, nx);
       // the messenger's read count: a "1" beside your message until the session has it in its transcript
       const time = m.pending && !m.failed && m.k === 'u' ? `<span class="cr-t"><b class="cr-rc" title="Not read by the session yet">1</b></span>`
-        : lastOfMin && m.t ? `<span class="cr-t">${m.failed ? 'Not sent' : m.pending ? '' : esc(fmtTime(m.t))}</span>` : '';
+        : m.failed ? (nx && String(nx.id).split('#')[0] === String(m.id).split('#')[0] ? ''   // one Retry per message, on its last part
+          : `<span class="cr-t cr-fail" title="${esc(m.failed)}">Not sent<button class="cr-retry" data-retry="${esc(String(m.id).split('#')[0])}">Retry</button></span>`)
+        : lastOfMin && m.t ? `<span class="cr-t">${m.pending ? '' : esc(fmtTime(m.t))}</span>` : '';
       let inner, kind = '';
       if (m.part === 'img') { inner = imgGrid(R, s, m); kind = ' pic'; }
       else if (m.part === 'file') { inner = fileCard(m.f); kind = ' att'; }
@@ -476,6 +509,10 @@
   function markSeen(s) { const t = lastT(s); if (!seenAt[s.sid] || seenAt[s.sid] < t) { seenAt[s.sid] = t; LS.set('chat.seen', seenAt); } }
   // clicks inside a room's messages: "See more" and folded tool runs
   document.addEventListener('click', e => {
+    const pk = e.target.closest('.chatroom .cr-choice [data-pick]'), rt = e.target.closest('.chatroom [data-retry]'), mo = e.target.closest('.chatroom .crc-more');
+    if (pk || rt || mo) { const R = [...rooms.values()].find(r => r.el.contains(pk || rt || mo)); if (!R) return;
+      if (mo) { mo.previousElementSibling.classList.remove('long'); mo.remove(); return; }
+      return pk ? pickChoice(R, +pk.dataset.pick) : retrySend(R, rt.dataset.retry); }
     const pic = e.target.closest('.chatroom img.cr-pic'), card = e.target.closest('.chatroom .cr-file'), o = e.target.closest('.chatroom [data-open]');
     if (!pic && !card && !o) return;
     const R = [...rooms.values()].find(r => r.el.contains(pic || card || o)); if (!R) return;
