@@ -18,7 +18,7 @@ const hashOf = x => crypto.createHash('sha1').update(String(x).replace(/\s+/g, '
 let pfx = { at: 0, list: [] };
 function prefixes() {
   if (Date.now() - pfx.at < 60e3) return pfx.list;
-  let list = [[/^\[(Mesh session refresh|session refresh)\]/, 'Mesh']];
+  let list = [[/^\[(Mesh session refresh|session refresh)[\]:]/, 'Mesh'], [/^Verified\. You are now the live session/, 'Mesh'], [/^Read \S*HANDOFF\.md IN FULL/, 'Mesh'], [/^\[Mesh /, 'Mesh']];
   try { list = list.concat(JSON.parse(fs.readFileSync(path.join(DIR, 'auto_prefixes.json'), 'utf8')).map(([re, by]) => [new RegExp(re), String(by)])); } catch { }
   pfx = { at: Date.now(), list }; return list;
 }
