@@ -518,8 +518,11 @@ function clearPasteJunk(pane) {
   console.log('cleared paste leftovers in ' + pane);
   return !claudeDraft(pane);
 }
+// opts.human: typed by you (the room on the other Mac, the phone: /api/send). Every other caller is automation, so the
+// prompt is logged as automatic and the room shows it as a notice, not as your message (auto-prompts.js).
 async function sendToSession(sid, text, opts = {}) {
   const s = liveSession(sid); if (!s) return { ok: false, err: 'session is not running' };
+  if (!opts.human) require('./auto-prompts').log(text, opts.by || 'Mesh');
   if (s.watchOnly) return { ok: false, err: 'a watched script — view only' };
   if (s.kind === 'hermes' && s.hermesPane) return hermesSend(s.hermesPane, text);
   // a Claude session in tmux: never mix into a half-typed message of yours (waits up to 2 minutes for the box to be empty)

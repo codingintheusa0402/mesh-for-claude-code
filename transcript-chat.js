@@ -8,6 +8,7 @@
 // puts them there) and any pasted-image path become imgs 'f:<path>' (pictures) or files with their size (-1 = missing).
 //   mediaFor(file, key, full) → { url (data URL), w, h } | null: the picture, scaled down (thumb 480 px, full 2400 px).
 const fs = require('fs');
+const { autoBy } = require('./auto-prompts');
 const os = require('os');
 const path = require('path');
 
@@ -106,7 +107,7 @@ function parseLines(lines, out) {
     if (j.type === 'attachment' && j.attachment && j.attachment.type === 'queued_command' && !j.isSidechain) {
       const a = j.attachment, x = typeof a.prompt === 'string' ? a.prompt.trim() : userText(a.prompt).x.trim();
       if (x && (!a.commandMode || a.commandMode === 'prompt') && !/^\s*<(system-reminder|task-notification|bash-|cross-session-message|local-command)/.test(x))
-        out.push({ id: j.uuid || String(out.length), t: Date.parse(a.timestamp || j.timestamp) || 0, k: 'u', x: x.slice(0, MAX_TEXT) });
+        { const t = Date.parse(a.timestamp || j.timestamp) || 0, by = autoBy(x, t); out.push({ id: j.uuid || String(out.length), t, k: 'u', x: x.slice(0, MAX_TEXT), ...(by ? { auto: by } : {}) }); }
       continue;
     }
     if ((j.type !== 'user' && j.type !== 'assistant') || j.isSidechain || j.isCompactSummary || !j.message) continue;
@@ -129,6 +130,7 @@ function parseLines(lines, out) {
       const at = attachments(x);
       if (at) { item.x = at.x; if (at.imgs.length) item.imgs = (item.imgs || []).concat(at.imgs); if (at.files.length) item.files = at.files; }
       if (!item.x && !item.imgs && !item.files) continue;
+      { const by = autoBy(x, t); if (by) item.auto = by; }   // typed by automation, not by you (auto-prompts.js)
       item.x = item.x.slice(0, MAX_TEXT);
       out.push(item);
     } else {

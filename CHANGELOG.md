@@ -2,6 +2,10 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-11-30 — Automatic prompts look automatic; helper sessions hang under their parent
+- **Automatic prompts.** Prompts typed into a session by automation (your scripts' wake-ups and relays, Mesh's session refresh, model fallback, card questions and reports) no longer look like your messages. Claude Code records every typed prompt as human, so Mesh keeps a small log (`~/.config/mesh/auto_prompts.jsonl`: time, sender, a hash of the text, never the text). Every automatic send from Mesh writes it, and so does the shared `pane_inject.py` helper that the scripts use. A room shows a prompt found there as a quiet dashed notice in the middle, labelled "Auto · <sender>", and folds a long one to two lines (click to open). Older prompts are recognised by wake-line prefixes listed in `~/.config/mesh/auto_prefixes.json`. What you send from a room, the phone or the other Mac stays your bubble.
+- **Helper sessions.** In the chat list, a session another session started now hangs under it on a thread line, smaller and greyed, and the parent shows "▾ n" to fold them. Headless helpers that a scheduled job started (no session parent, e.g. the weekly docs run) share one "Background helpers" row, folded unless you open it. The parent sorts by its newest helper, and a filter that matches only a helper still shows it under its parent.
+
 ## 2026-11-30 — Rooms show prompts sent while the session was busy
 - A prompt typed (or injected, like Autopilot's wake-ups) while the session was working is saved in the transcript as a queued command, not as a user message, so the room left it out although the terminal showed it. These now appear as your messages where the terminal shows them. Background-task notices and messages relayed from other sessions are still left out.
 

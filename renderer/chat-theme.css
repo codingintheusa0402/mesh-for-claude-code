@@ -41,6 +41,27 @@ body.chat-theme #side { container-type: inline-size; container-name: ctside; }
   .ct-prev { -webkit-line-clamp: 1 !important; }
   .ct-row { min-height: 56px !important; }
 }
+/* ---------- helper sessions (2026-11-30): hang under the session that started them on a thread line ---------- */
+body.chat-theme #list { --kx: 42px; --kt: 22px; --ky: 60px; }          /* the thread line's x (under the parent's avatar) and the elbow's y */
+body.chat-theme .ct-row.has-kids { position: relative; }
+body.chat-theme .ct-row.has-kids::after { content: ''; position: absolute; left: var(--kx); top: var(--ky); bottom: 0; border-left: 2px solid var(--ct-line2); }
+body.chat-theme .ct-kids { position: relative; }
+body.chat-theme .ct-row.ct-sub { position: relative; padding: 6px 16px 6px calc(var(--kx) + 22px); min-height: 50px; gap: 10px; }
+body.chat-theme .ct-row.ct-sub::before { content: ''; position: absolute; left: var(--kx); top: 0; width: 14px; height: var(--kt);
+  border-left: 2px solid var(--ct-line2); border-bottom: 2px solid var(--ct-line2); border-bottom-left-radius: 10px; }
+body.chat-theme .ct-row.ct-sub:not(.last)::after { content: ''; position: absolute; left: var(--kx); top: 0; bottom: 0; border-left: 2px solid var(--ct-line2); }
+body.chat-theme .ct-row.ct-sub .ct-av { width: 32px; height: 32px; border-radius: 11px; opacity: .9; }
+body.chat-theme .ct-row.ct-sub .ct-av b { font-size: 13px; }
+body.chat-theme .ct-row.ct-sub .ct-n { font-size: 13px; font-weight: 600; color: var(--ct-dim); }
+body.chat-theme .ct-row.ct-sub .ct-prev { -webkit-line-clamp: 1; font-size: 12px; }
+body.chat-theme .ct-row.ct-sub .ct-time { font-size: 11px; }
+body.chat-theme .ct-kidtog { flex: none; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px;
+  color: var(--ct-dim); background: var(--ct-chip); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+body.chat-theme .ct-kidtog:hover { background: var(--ct-chip-hover); color: var(--ct-text); }
+body.chat-theme .ct-kidw { width: 6px; height: 6px; border-radius: 50%; background: #3ccf6e; }
+body.chat-theme .ct-bgrow { min-height: 52px; }
+body.chat-theme .ct-bgrow .ct-bgav { width: 36px; height: 36px; margin: 0 5px; --av: #8a93a6; }
+@container ctside (max-width: 314px) { .ct-row.ct-sub { padding-left: calc(var(--kx) + 18px) !important; } .ct-row.ct-sub .ct-av, .ct-bgrow .ct-bgav { width: 28px !important; height: 28px !important; border-radius: 10px !important; } .ct-row.ct-sub .ct-av b { font-size: 12px !important; } .ct-bgrow .ct-bgav { margin: 0 4px !important; } }
 body.chat-theme .ct-head { display: flex; align-items: center; padding: 16px 16px 6px 20px; position: sticky; top: 0; z-index: 2; background: var(--ct-list); }
 body.chat-theme .ct-title { font-size: 21px; font-weight: 700; letter-spacing: -.2px; flex: 1; }
 body.chat-theme .ct-hbtn { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; cursor: pointer; color: var(--ct-text); }
@@ -119,6 +140,12 @@ body.chat-theme .cr-from { font-size: 12.5px; color: #3c4650; margin: 0 0 4px 1p
 body.chat-theme .cr-line { display: flex; align-items: flex-end; gap: 6px; }
 body.chat-theme .cr-bub { position: relative; max-width: min(72%, 640px); padding: 7px 11px; border-radius: 12px; color: var(--ct-text); word-break: break-word; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 14px; line-height: 1.45; }
 body.chat-theme .cr-msg.them .cr-bub { background: var(--ct-bub); color: var(--ct-text); }
+/* a prompt typed by automation (2026-11-30): centred, muted, labelled with who sent it */
+body.chat-theme .cr-auto { display: flex; justify-content: center; align-items: flex-end; gap: 6px; margin: 8px 0; }
+body.chat-theme .cr-auto-b { max-width: min(78%, 720px); padding: 6px 12px; border-radius: 12px; font-size: 12px; line-height: 1.45; color: var(--ct-dim);
+  background: color-mix(in srgb, var(--ct-text) 6%, transparent); border: 1px dashed color-mix(in srgb, var(--ct-text) 18%, transparent); overflow-wrap: anywhere; white-space: pre-wrap; }
+body.chat-theme .cr-auto-b[data-open] { cursor: pointer; }
+body.chat-theme .cr-auto-by { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; opacity: .8; margin-bottom: 2px; }
 body.chat-theme .cr-msg.me { justify-content: flex-end; align-items: flex-end; gap: 6px; }
 body.chat-theme .cr-msg.me .cr-bub { background: var(--ct-me); color: var(--ct-me-text); }
 /* the tails, on the first bubble of a run */

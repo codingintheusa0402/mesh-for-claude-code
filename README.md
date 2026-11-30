@@ -50,6 +50,8 @@ Running one Claude Code session is easy. Running five, in five folders, across a
 
 Prefer a messenger to a terminal? Turn on the chat theme (**View ▸ Theme**) and every session becomes a chat room: your prompts in yellow, replies with the session's picture, tool calls folded into one grey line each. Light, Dark or Match System.
 
+Prompts that automation typed into a session (wake-ups from your own scripts, Mesh's session refresh) show as a small dashed notice labelled with the sender, not as your yellow bubble: Mesh logs a hash of every prompt it sends for you, and scripts that type into sessions can do the same by appending `{t, by, h}` lines to `~/.config/mesh/auto_prompts.jsonl` (see `auto-prompts.js`). Helper sessions that another session started hang under it in the chat list on a thread line, and headless runs started by scheduled jobs share one folded **Background helpers** row.
+
 | Light | Dark |
 |---|---|
 | <img src="docs/media/chat-light.png" alt="Chat theme, light: a chat list with session pictures and unread badges beside a chat room with a code block, a list and a pasted chart"> | <img src="docs/media/chat-dark.png" alt="The same window in the chat theme's dark mode"> |

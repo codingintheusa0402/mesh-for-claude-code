@@ -28,6 +28,7 @@
   const isDark = () => mode === 'dark' || (mode === 'system' && sysDark.matches);
   const seenAt = LS.get('chat.seen', {});          // sid → epoch ms of the newest reply you have seen
   const detached = new Set();                      // main window: the keys of the windows that are out ('sessions', 'room:<sid>')
+  const kidsFold = LS.get('chat.kids', {});      // parent sid (or 'bg') → 1 folded / 0 open: helper sessions under it
   const xtermOn = LS.get('chat.xterm', {});        // sid → 1: this session's panel shows the real terminal
   let filter = 'all', query = '', searchOpen = false, lastListHtml = '', lastClick = {};
   const rooms = new Map();                         // ptyId → room state
@@ -112,15 +113,42 @@
       && (!q || String(s.name || '').toLowerCase().includes(q) || preview(s).toLowerCase().includes(q)));
     const working = all.filter(s => s.health === 'working').length;
     const chip = (id, label, n) => `<button class="ct-chip${filter === id ? ' on' : ''}" data-chip="${id}">${label}${n ? `<i>${n > 999 ? '999+' : n}</i>` : ''}</button>`;
-    const rows = shown.map(s => {
+    // Helper sessions (2026-11-30): a session another one started (s.parent, main.js linkSubSessions) hangs under it on a
+    // thread line, smaller and quieter, folded with the parent's "▾ n". Headless helpers with no session parent (started by
+    // a scheduled job, e.g. the weekly docs run) share one "Background helpers" row, folded unless opened.
+    const bySid = new Map(all.map(s => [s.sid, s])), kidsOf = new Map(), bg = [];
+    const isKid = s => s.parent && bySid.has(s.parent) && s.parent !== s.sid;
+    for (const s of all) {
+      if (isKid(s)) { let r = bySid.get(s.parent); for (let i = 0; r && isKid(r) && i < 4; i++) r = bySid.get(r.parent);   // its top session
+        if (r) { (kidsOf.get(r.sid) || kidsOf.set(r.sid, []).get(r.sid)).push(s); continue; } }
+      if (s.headless && s.auto) bg.push(s);
+    }
+    const helper = new Set([...[...kidsOf.values()].flat(), ...bg].map(s => s.sid)), shownSet = new Set(shown.map(s => s.sid));
+    const tOf = s => Math.max(lastT(s), ...(kidsOf.get(s.sid) || []).map(lastT));
+    const tops = all.filter(s => !helper.has(s.sid) && (shownSet.has(s.sid) || (kidsOf.get(s.sid) || []).some(k => shownSet.has(k.sid)))).sort((a, b) => tOf(b) - tOf(a));
+    const row = (s, sub) => {
       const n = U.get(s.sid), host = s.hostLabel ? `<span class="ct-host">${esc(s.hostLabel)}${s.offline ? ' · offline' : ''}</span>` : '';
       const badge = n ? `<span class="ct-badge">${n > 300 ? '300+' : n}</span>` : s.health === 'waiting' ? '<span class="ct-badge dot" title="Waiting for you"></span>' : '';
       const typing = s.health === 'working' ? '<span class="ct-typing" title="Working"><i></i><i></i><i></i></span>' : '';
       const subs = s.subagents ? `<span class="ct-cnt">${s.subagents + 1}</span>` : '';
-      return `<div class="ct-row${s.sid === selected ? ' sel' : ''}" data-sid="${esc(s.sid)}">${avatar(s, '', true)}
-        <div class="ct-mid"><div class="ct-name"><span class="ct-n">${esc(s.name)}</span>${subs}${host}</div><div class="ct-prev">${esc(preview(s))}</div></div>
+      const ks = sub ? [] : kidsOf.get(s.sid) || [], fold = ks.length && kidsFold[s.sid] === 1, kw = ks.filter(k => k.health === 'working').length;
+      const tog = ks.length ? `<span class="ct-kidtog${fold ? ' fold' : ''}" data-kids="${esc(s.sid)}" title="${fold ? 'Show' : 'Hide'} its helper sessions">${fold ? '▸' : '▾'} ${ks.length}${fold && kw ? ' <i class="ct-kidw"></i>' : ''}</span>` : '';
+      return `<div class="ct-row${sub ? ' ct-sub' + (sub === 'last' ? ' last' : '') : ''}${ks.length && !fold ? ' has-kids' : ''}${s.sid === selected ? ' sel' : ''}" data-sid="${esc(s.sid)}">${avatar(s, sub ? ' sm' : '', !sub)}
+        <div class="ct-mid"><div class="ct-name"><span class="ct-n">${esc(s.name)}</span>${subs}${tog}${host}</div><div class="ct-prev">${esc(preview(s))}</div></div>
         <div class="ct-side"><span class="ct-time">${esc(fmtWhen(lastT(s)))}</span>${typing || badge}</div></div>`;
+    };
+    const kidRows = list => list.map((k, i) => row(k, i === list.length - 1 ? 'last' : 'mid')).join('');
+    let rows = tops.map(s => {
+      const ks = (kidsOf.get(s.sid) || []).filter(k => shownSet.has(k.sid)).sort((a, b) => lastT(b) - lastT(a));
+      return row(s) + (ks.length && kidsFold[s.sid] !== 1 ? `<div class="ct-kids">${kidRows(ks)}</div>` : '');
     }).join('');
+    const bgShown = bg.filter(s => shownSet.has(s.sid)).sort((a, b) => lastT(b) - lastT(a));
+    if (bgShown.length) {
+      const open = kidsFold.bg === 0, w = bgShown.filter(k => k.health === 'working').length;
+      rows += `<div class="ct-row ct-bgrow${open ? ' has-kids' : ''}" data-kids="bg"><span class="ct-av sm ct-bgav"><b>⋯</b></span><div class="ct-mid"><div class="ct-name"><span class="ct-n">Background helpers</span><span class="ct-kidtog${open ? '' : ' fold'}">${open ? '▾' : '▸'} ${bgShown.length}</span></div>`
+        + `<div class="ct-prev">Started by scheduled jobs, not by a session${w ? ` · ${w} working` : ''}</div></div><div class="ct-side">${w ? '<span class="ct-typing"><i></i><i></i><i></i></span>' : ''}</div></div>`
+        + (open ? `<div class="ct-kids">${kidRows(bgShown)}</div>` : '');
+    }
     const html = `<div class="ct-head"><span class="ct-title">Chats</span><span class="ct-hbtn" data-search title="Search">${SVG.search}</span></div>`
       + (searchOpen ? `<div class="ct-search"><input id="ctQ" placeholder="Search chats" value="${esc(query)}"></div>` : '')
       + `<div class="ct-chips">${chip('all', 'All', 0)}${chip('unread', 'Unread', totalU)}${chip('working', 'Working', working)}</div>`
@@ -129,6 +157,11 @@
     lastListHtml = html;
     const st = list.scrollTop, hadFocus = document.activeElement && document.activeElement.id === 'ctQ', caret = hadFocus ? document.activeElement.selectionStart : 0;
     list.innerHTML = html; list.scrollTop = st;
+    // the helper thread line runs down the middle of the parent's avatar, whatever the panel's width (narrow = smaller avatars)
+    { const av = list.querySelector('.ct-row.has-kids > .ct-av'), sub = list.querySelector('.ct-sub'), sav = sub && sub.querySelector('.ct-av');
+      if (av) list.style.setProperty('--kx', Math.round(av.offsetLeft + av.offsetWidth / 2 - 1) + 'px');
+      if (av) list.style.setProperty('--ky', Math.round(av.offsetTop + av.offsetHeight + 4) + 'px');
+      if (sav) list.style.setProperty('--kt', Math.round(sav.offsetTop + sav.offsetHeight / 2 + 1) + 'px'); }
     if (hadFocus) { const i = document.getElementById('ctQ'); i.focus(); i.setSelectionRange(caret, caret); }
     const cnt = document.getElementById('sessCount'); if (cnt) cnt.textContent = snap.ready ? `· ${all.length}` : '· reading…';
   }
@@ -138,6 +171,8 @@
     list.addEventListener('click', e => {
       if (!on) return;
       const c = e.target.closest('[data-chip]'); if (c) { filter = c.dataset.chip; lastListHtml = ''; return renderList(); }
+      const kd = e.target.closest('[data-kids]');   // fold / unfold a session's helper sessions (or the background helpers)
+      if (kd) { e.stopPropagation(); const k = kd.dataset.kids; kidsFold[k] = k === 'bg' ? (kidsFold.bg === 0 ? 1 : 0) : (kidsFold[k] === 1 ? 0 : 1); LS.set('chat.kids', kidsFold); lastListHtml = ''; return renderList(); }
       if (e.target.closest('[data-search]')) { searchOpen = !searchOpen; if (!searchOpen) query = ''; lastListHtml = ''; renderList(); const i = document.getElementById('ctQ'); if (i) i.focus(); return; }
       // a second click within 450 ms at the same spot = double-click: that chat's room opens in a window of its own (like
       // the messenger). Timed here, and kept on the first click's chat, because the first click redraws the list (and
@@ -149,7 +184,7 @@
     });
     list.addEventListener('input', e => { if (on && e.target.id === 'ctQ') { query = e.target.value; renderList(); } });
     list.addEventListener('keydown', e => { if (on && e.target.id === 'ctQ' && e.key === 'Escape') { searchOpen = false; query = ''; lastListHtml = ''; renderList(); } });
-    list.addEventListener('contextmenu', e => { if (!on) return; const r = e.target.closest('.ct-row'); if (r && typeof openCmdMenu === 'function') { e.preventDefault(); openCmdMenu(r.dataset.sid, e.clientX, e.clientY); } });
+    list.addEventListener('contextmenu', e => { if (!on) return; const r = e.target.closest('.ct-row[data-sid]'); if (r && typeof openCmdMenu === 'function') { e.preventDefault(); openCmdMenu(r.dataset.sid, e.clientX, e.clientY); } });
   }
 
   // ---------- chat rooms (terminal panels) ----------
@@ -322,6 +357,12 @@
         for (const x of show) out.push(`<div class="cr-sys${animate && !prev.has(x.id) ? ' neu' : ''}"><span title="${esc(x.x)}">${esc(x.x)}</span></div>`);
         if (!open) out.push(`<div class="cr-sys more" data-open="${esc(key)}"><span>+ ${run.length - 3} more tool calls</span></div>`);
         i = j; continue;
+      }
+      // a prompt typed by automation (Autopilot wake-up, Mesh refresh, a relay): a quiet notice in the middle, not your bubble
+      if (m.k === 'u' && m.auto && !m.pending) {
+        const long = m.x.length > 160 && !R.open.has(m.id), cut = long ? m.x.slice(0, 140).replace(/\s+\S*$/, '') + '…' : m.x;
+        out.push(`<div class="cr-auto${neu}"><div class="cr-auto-b"${long ? ` data-open="${esc(m.id)}" title="Show all"` : ''}><span class="cr-auto-by">Auto · ${esc(m.auto)}</span>${esc(cut)}</div>${m.t ? `<span class="cr-t">${esc(fmtTime(m.t))}</span>` : ''}</div>`);
+        continue;
       }
       const sameMin = (a, b) => a && b && a.k === b.k && Math.floor(a.t / 6e4) === Math.floor(b.t / 6e4);
       const firstOfRun = !(pv && pv.k === m.k && new Date(pv.t).toDateString() === day), lastOfMin = !sameMin(m, nx);
