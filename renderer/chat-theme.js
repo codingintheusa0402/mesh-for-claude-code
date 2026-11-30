@@ -296,15 +296,21 @@
     R.t.el.classList.toggle('chat-room', !!shown);
     R.t.el.classList.toggle('chat-xterm', !!(on && R.sid && xtermOn[R.sid]));
   }
+  // picture paths in a question's text or options show as thumbnails (the file name below), not as long paths
+  const IMG_PATH = /(?:~|\/)[^\s"'<>]*?\.(?:png|jpe?g|gif|webp|heic)\b/gi;
+  const withThumbs = (x, local) => esc(x).replace(IMG_PATH, m => `<span class="crc-pic" data-thumb="${local ? m : ''}" title="${m}"><img alt=""><i>${m.split('/').pop()}</i></span>`);
   function drawChoice(R, ch) {
     const box = R.el.querySelector('.cr-choice'); if (!box) return;
     const key = ch ? ch.title + '|' + ch.options.join('|') + '|' + ch.at : '';
     if (key === R.choiceKey) return; R.choiceKey = key; R.choice = ch;
     box.hidden = !ch; if (!ch) { box.innerHTML = ''; return; }
+    const ss = sessions().find(x => x.sid === R.sid), local = !(ss && ss.onPeer);   // a session on the other Mac: its files aren't here
     const long = ch.body.length > 260;
     box.innerHTML = `<div class="crc-h">${SVG.dot || ''}<b>${esc(ch.title)}</b><span>Waiting for your choice</span></div>`
-      + (ch.body ? `<div class="crc-b${long ? ' long' : ''}">${esc(ch.body)}</div>${long ? '<div class="crc-more">Show all</div>' : ''}` : '')
-      + `<div class="crc-o">${ch.options.map((o, i) => `<button data-pick="${i}" class="${i === ch.at ? 'hl' : ''}">${esc(o)}</button>`).join('')}</div>`;
+      + (ch.body ? `<div class="crc-b${long ? ' long' : ''}">${withThumbs(ch.body, local)}</div>${long ? '<div class="crc-more">Show all</div>' : ''}` : '')
+      + `<div class="crc-o">${ch.options.map((o, i) => `<button data-pick="${i}" class="${i === ch.at ? 'hl' : ''}">${withThumbs(o, local)}</button>`).join('')}</div>`;
+    box.querySelectorAll('.crc-pic[data-thumb]').forEach(el => { const p = el.dataset.thumb; if (!p) return;
+      window.api.chatThumb(p).then(r => { if (r && r.url) el.querySelector('img').src = r.url; else el.classList.add('none'); }).catch(() => el.classList.add('none')); });
     if (R.stick) R.scroll.scrollTop = R.scroll.scrollHeight;
   }
   async function pickChoice(R, i) {

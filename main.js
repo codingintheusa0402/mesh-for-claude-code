@@ -496,11 +496,15 @@ async function hermesSend(pane, text) {
 // up the input box is gone. Returns { title, body, options: [label], at: highlighted index } or null.
 function paneChoiceText(out) {
   const L = out.split('\n').map(l => l.replace(/\s+$/, ''));
-  if (L.some(l => /^\s*\u276f\u00a0/.test(l))) return null;                        // the input box is showing: no list
+  if (L.some(l => /^\s*\u276f\u00a0/.test(l))) return null;                        // the input box is showing (older mark): no list
   let k = -1; for (let i = L.length - 1; i >= 0; i--) if (/^\s*\u276f (?![\u25ef\u25cf\u25cb\u25c9])\S/.test(L[i])) { k = i; break; }
   if (k < 0) return null;
   const col = L[k].indexOf('\u276f'), isOpt = l => l.length > col + 2 && /^\s*$/.test(l.slice(0, col)) && (l[col] === '\u276f' || l[col] === ' ') && l[col + 1] === ' ' && /\S/.test(l[col + 2]);
   let a = k, b = k; while (a > 0 && isOpt(L[a - 1])) a--; while (b < L.length - 1 && isOpt(L[b + 1])) b++;
+  // the input box (its "❯" has a plain space in newer Claude Code, 2026-11-30) sits between two full-width rules; a
+  // pick-one list doesn't. A typed message of several lines in the box once showed as a question with its lines as options.
+  const rule = l => l != null && /^\s*[\u2500\u2501]{8,}/.test(l);
+  if (rule(L[a - 1])) return null;   // a list always starts under its question, never right under a rule
   // a line continuing an option's text is indented further: keep only lines that start at the option column
   const opts = []; let at = 0;
   for (let i = a; i <= b; i++) { if (L[i][col] === '\u276f') at = opts.length; opts.push(L[i].slice(col + 2).replace(/^\d+\.\s+/, '').trim()); }

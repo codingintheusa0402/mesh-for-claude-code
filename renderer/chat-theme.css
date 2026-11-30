@@ -153,6 +153,10 @@ body.chat-theme .crc-o button { text-align: left; padding: 8px 12px; border-radi
 body.chat-theme .crc-o button:hover { background: var(--ct-hover); border-color: var(--ct-me); }
 body.chat-theme .crc-o button.hl { border-color: color-mix(in srgb, var(--ct-me) 60%, transparent); }
 body.chat-theme .crc-o button:disabled { opacity: .5; cursor: default; }
+body.chat-theme .crc-pic { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; vertical-align: middle; margin: 4px 6px 4px 0; max-width: 140px; }
+body.chat-theme .crc-pic img { width: 120px; height: 84px; object-fit: cover; border-radius: 8px; background: var(--ct-chip); }
+body.chat-theme .crc-pic img:not([src]) { display: none; }
+body.chat-theme .crc-pic i { font-style: normal; font-size: 10.5px; color: var(--ct-dim); max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.chat-theme .cr-t.cr-fail { color: #e5534b; display: inline-flex; align-items: center; gap: 6px; }
 body.chat-theme .cr-retry { border: 1px solid currentColor; background: none; color: #e5534b; border-radius: 999px; padding: 1px 9px; font: 600 11px var(--ct-font); cursor: pointer; }
 body.chat-theme .cr-retry:hover { background: rgba(229,83,75,.12); }

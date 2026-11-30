@@ -2,6 +2,10 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-11-30 — Question card: no more false questions; picture thumbnails
+- Newer Claude Code marks its input box with "❯" and a plain space, like a pick-one list, so a message of several lines waiting in the box showed in the room as a question with its lines as options (clicking them did nothing). The input box always sits right under a full-width rule and a list never does, so that tells them apart now.
+- Picture paths in a question's text or options show as thumbnails with the file name, not as long paths (sessions on this Mac; the other Mac's files show by name).
+
 ## 2026-11-30 — Questions in the room, Retry, header tidy-up
 - **The session's questions in its room.** When a session waits on a pick-one list in its terminal (a held message from another session, a permission question, a plan approval), its room shows it above the input box: the title, the text (folded when long, "Show all") and one button per option. A click moves the terminal's highlight there and presses Enter, also for a session on the other Mac. These lists mark their highlighted option with the same "❯" as the input box, so Mesh used to take the option for typed text and refuse every send ("its input box already has unsent text"); now a send while a list is up says the session is waiting for your choice.
 - **Retry.** A message that didn't go stays in the room with "Not sent" and a **Retry** button (it used to vanish after 30 s), keeping its text and files.
