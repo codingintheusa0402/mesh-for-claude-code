@@ -99,8 +99,16 @@ function chatFor(file, n) {
 
 function parseLines(lines, out) {
   for (const l of lines) {
-    if (!l || (l.indexOf('"type":"user"') < 0 && l.indexOf('"type":"assistant"') < 0)) continue;
+    if (!l || (l.indexOf('"type":"user"') < 0 && l.indexOf('"type":"assistant"') < 0 && l.indexOf('"queued_command"') < 0)) continue;
     let j; try { j = JSON.parse(l); } catch { continue; }
+    // a prompt typed while the session was busy (2026-11-30): saved as an attachment, not as a user message, so the room
+    // skipped it although the terminal shows it
+    if (j.type === 'attachment' && j.attachment && j.attachment.type === 'queued_command' && !j.isSidechain) {
+      const a = j.attachment, x = typeof a.prompt === 'string' ? a.prompt.trim() : userText(a.prompt).x.trim();
+      if (x && (!a.commandMode || a.commandMode === 'prompt') && !/^\s*<(system-reminder|task-notification|bash-|cross-session-message|local-command)/.test(x))
+        out.push({ id: j.uuid || String(out.length), t: Date.parse(a.timestamp || j.timestamp) || 0, k: 'u', x: x.slice(0, MAX_TEXT) });
+      continue;
+    }
     if ((j.type !== 'user' && j.type !== 'assistant') || j.isSidechain || j.isCompactSummary || !j.message) continue;
     const t = Date.parse(j.timestamp) || 0, id = j.uuid || String(out.length);
     if (j.isMeta) {   // "[Image: source: <path>]" after a prompt: the picture's file, used when the prompt carries no image block

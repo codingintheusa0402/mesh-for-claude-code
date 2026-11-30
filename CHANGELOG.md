@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-11-30 — Rooms show prompts sent while the session was busy
+- A prompt typed (or injected, like Autopilot's wake-ups) while the session was working is saved in the transcript as a queued command, not as a user message, so the room left it out although the terminal showed it. These now appear as your messages where the terminal shows them. Background-task notices and messages relayed from other sessions are still left out.
+
 ## 2026-11-30 — Autopilot menu readable in the chat theme
 - The menu under a switch pill (Autopilot ON: check interval, schedule, vacation mode) kept its fixed near-black background while the light chat theme gave its labels dark text, so most of it could not be read. It now uses the theme's pop-up colours (white with dark text, or dark grey with light text in dark mode), including its fields.
 
