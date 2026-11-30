@@ -463,7 +463,9 @@ function terminalTabScript(tty, body) {
 // Typing into the external session: Terminal "do script" types the text then CR (= Enter).
 const hermesByTty = tty => tty && ((lastSnap && lastSnap.sessions) || []).find(s => s.kind === 'hermes' && s.tty === tty && s.hermesPane);
 const watchedTty = tty => tty && ((lastSnap && lastSnap.sessions) || []).some(s => s.watchOnly && s.tty === tty);
-ipcMain.handle('ext:send', async (_e, tty, text) => { if (watchedTty(tty)) return { ok: false, err: 'view only' }; const h = hermesByTty(tty); return h ? hermesSend(h.hermesPane, text) : extSend(tty, text); });
+ipcMain.handle('ext:send', async (_e, tty, text) => { if (watchedTty(tty)) return { ok: false, err: 'view only' }; const h = hermesByTty(tty); if (h) return hermesSend(h.hermesPane, text);
+  const pane = tmuxPaneForTty(tty); if (pane && !paneChoice(pane) && !(await clearDraftForYou(pane))) return { ok: false, err: "couldn't clear the text left in its input box" };
+  return extSend(tty, text); });
 ipcMain.handle('ext:interrupt', async (_e, tty) => { if (watchedTty(tty)) return { ok: false, err: 'view only' }; const h = hermesByTty(tty); return h ? interruptSession(h.sid) : extInterrupt(tty); });
 ipcMain.handle('ext:focus', async (_e, tty) => extFocus(tty));
 
@@ -568,6 +570,16 @@ function paneAgent(pane) {
 // ("[Image #13]"), "Image pasted as <file>" and paths of Mesh's own paste folder in the session's input box. Such a box holds
 // nothing a person typed, so a send clears it (Ctrl+U, which only deletes typed text) instead of refusing.
 const PASTE_JUNK = /^(?:\s|\[Image #\d+\]|Image pasted as\s*\S*?\.(?:png|jpe?g|gif|webp|tiff)|\S*claude-mesh-paste\S*)+$/;
+// A message you send from a room replaces whatever was left typed (not sent) in the terminal's input box (Kevin
+// 2026-11-30: "swipe out the terminal's input text and send the KakaoTalk one"). Ctrl+U clears a line and Backspace joins the
+// line above, from the bottom up; never Esc or Ctrl+C, which would stop a session that is working. The cleared text is logged.
+async function clearDraftForYou(pane) {
+  const d = claudeDraft(pane); if (!d) return true;
+  console.log(`cleared the unsent text in ${pane}'s input box for your message: ${d.slice(0, 200)}`);
+  for (let i = 0; i < 80 && claudeDraft(pane); i++) { tmuxKeys(pane, 'End'); tmuxKeys(pane, 'C-u'); tmuxKeys(pane, 'BSpace'); if (i % 4 === 3) await new Promise(r => setTimeout(r, 60)); }
+  await new Promise(r => setTimeout(r, 150));
+  return !claudeDraft(pane);
+}
 function clearPasteJunk(pane) {
   const d = claudeDraft(pane); if (!d || !PASTE_JUNK.test(d)) return false;
   for (let i = 0; i < 8 && claudeDraft(pane); i++) tmuxKeys(pane, 'C-u');
@@ -585,6 +597,7 @@ async function sendToSession(sid, text, opts = {}) {
   if (s.pane && !s.owner) { const ag = paneAgent(s.pane); if (ag) return { ok: false, err: `its input box is on sub-agent @${ag}: switch it back to the main conversation first` }; }
   if (s.pane && !s.owner && paneChoice(s.pane)) return { ok: false, err: 'it is waiting for you to pick an option (shown in its room)' };
   if (s.pane && !s.owner) clearPasteJunk(s.pane);
+  if (s.pane && !s.owner && opts.human && !(await clearDraftForYou(s.pane))) return { ok: false, err: "couldn't clear the text left in its input box" };
   if (s.pane && !s.owner) for (let i = 0; claudeDraft(s.pane); i++) { if (i >= (opts.now ? 0 : 119)) return { ok: false, err: opts.now ? 'its input box already has unsent text (open its terminal view and clear it)' : 'unsent text in its input box: not mixing into it' }; await new Promise(r => setTimeout(r, 1000)); }
   if (s.owner) return ctlSend(s.owner, text, true);
   if (s.tty && s.kind !== 'bg') return extSend(s.tty, text);
