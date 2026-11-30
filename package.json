@@ -70,6 +70,7 @@
       "core.js",
       "transcript-stamps.js",
       "transcript-chat.js",
+      "auto-prompts.js",
       "mcp-activity.js",
       "project-folders.js",
       "folder-mirror.js",
