@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-02 — Phone add-ons from local/phone
+- Files in `local/phone/` (gitignored) load in the phone page after it starts. An add-on adds a row to the ☰ menu with `meshPhone.addRow({ icon, label, open })`, draws in a sheet (`meshPhone.sheet`) and reads its data through `meshPhone.local('<channel>')`. That call goes to `/api/local/<channel>`, which needs the pairing token and is answered by `phone: { '<channel>': fn }` from `local/main.js`. A file not found in `local/phone/` is looked up in `local/renderer/`, so one view can serve both the Mac and the phone.
+
 ## 2026-12-02 — Phone: cleaner chat room and header
 - The chat room no longer shows the Esc / Tab / arrow key row; it stays in the Terminal view, where it is used.
 - The full-screen button is gone where the Chat / Terminal switch is shown (Terminal does the same).

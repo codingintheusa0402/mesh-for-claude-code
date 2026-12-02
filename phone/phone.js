@@ -18,6 +18,7 @@ if (qs.get('t')) localStorage.setItem('mesh.token', qs.get('t'));
 if (TOKEN && !qs.get('t')) history.replaceState(null, '', '?t=' + encodeURIComponent(TOKEN));
 $('#today').onclick = () => openUsage();
 $('#manifest').href = '/manifest.webmanifest?t=' + encodeURIComponent(TOKEN);
+const ADDON_ROWS = [];   // ☰ menu rows from add-ons for this machine (bottom of this file)
 const api = (p, body) => fetch(p + (p.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(TOKEN), body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
   .then(r => r.json().catch(() => ({ ok: r.ok })));
 
@@ -883,7 +884,7 @@ function renderDrawer() {
   const html = `<div class="dHead">${esc(APP_NAME)}</div>
     <button class="dRow${view === 'grid' ? ' on' : ''}" data-go="grid"><span class="ic">▦</span>Grid</button>
     <button class="dRow" data-go="history"><span class="ic">↺</span>All sessions</button>
-    <button class="dRow" data-theme-next><span class="ic">◐</span><span class="cn">Theme</span><span class="dVal">${esc(themeLabel(themePref))}</span></button>
+    <button class="dRow" data-theme-next><span class="ic">◐</span><span class="cn">Theme</span><span class="dVal">${esc(themeLabel(themePref))}</span></button>${ADDON_ROWS.map((r, i) => `<button class="dRow" data-addon="${i}"><span class="ic">${esc(r.icon || '•')}</span><span class="cn">${esc(r.label)}</span></button>`).join('')}
     <div class="dSec">Sessions</div>
     <div class="dList">${S.map(x => `<button class="dItem${view === 'split' && x.sid === splitSid ? ' on' : ''}" data-sid="${x.sid}">${AV(x, 'pav dav')}<span class="dT"><span class="cn">${esc(x.name)}${SUNTAG(x)}</span><span class="dPrev">${esc(preview(x))}</span></span>${st(x)}</button>`).join('')
       || `<div class="meta" style="padding:10px 14px">${snap.ready ? 'No sessions running.' : 'Connecting…'}</div>`}</div>`;
@@ -891,6 +892,7 @@ function renderDrawer() {
   if (html === d._html || window.__navDrag) return; d._html = html; d.innerHTML = html;
   d.querySelectorAll('[data-sid]').forEach(b => b.onclick = () => { toggleNav(false); pickSplit(b.dataset.sid); });
   d.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { toggleNav(false); setTab(b.dataset.go); });
+  d.querySelectorAll('[data-addon]').forEach(b => b.onclick = () => { toggleNav(false); const r = ADDON_ROWS[+b.dataset.addon]; try { r && r.open(); } catch (e) { toast('Could not open ' + (r && r.label)); } });
   const tb = d.querySelector('[data-theme-next]'); if (tb) tb.onclick = () => { const i = THEMES.indexOf(themePref); setTheme(THEMES[(i + 1) % THEMES.length]); toast('Theme: ' + themeLabel(themePref)); };
 }
 // the drawer row's second line, like a chat list: what the session did last
@@ -994,3 +996,19 @@ function openLive(sid) {
   box.classList.add('on'); liveCtl.tick();
 }
 function closeLive() { liveSid = null; const b = document.getElementById('liveSheet'); if (b) b.classList.remove('on'); if (liveCtl) liveCtl.stop(); }
+
+// ---------- add-ons for this machine (2026-12-02): local/phone/*.js and *.css (gitignored) load after the page. An add-on
+// adds a row to the ☰ menu with meshPhone.addRow({ icon, label, open }) and draws in a sheet; its data comes from
+// meshPhone.local('<channel>') (local/main.js phone handlers). Nothing loads when the folder is absent.
+window.meshPhone = {
+  addRow: r => { ADDON_ROWS.push(r); const d = $('#drawer'); d._html = null; renderDrawer(); },
+  sheet: (kind, html, full) => sheet(kind, html, full), sheetKind: () => sheetKind, esc, toast,
+  local: (ch, b) => api('/api/local/' + encodeURIComponent(ch), b || undefined),
+};
+(async () => {
+  let files = []; try { files = await api('/api/local-addons'); } catch { }
+  for (const f of Array.isArray(files) ? files : []) {
+    if (f.endsWith('.css')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/local/' + f; document.head.append(l); }
+    else { const sc = document.createElement('script'); sc.src = '/local/' + f; document.body.append(sc); }
+  }
+})();

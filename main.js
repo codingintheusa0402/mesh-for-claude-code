@@ -1419,6 +1419,8 @@ function initPhone() {
     chat: (sid, n) => require('./transcript-chat').chatFor(core.findTranscript(sid), n),
     choice: sid => choiceOf(sid), choose: (sid, i, label) => chooseIn(sid, i, label),
     chatMedia: (sid, key, full) => require('./transcript-chat').mediaFor(core.findTranscript(sid), key, full),
+    // add-ons for this machine (local/main.js may return phone: { '<channel>': fn(body) }): /api/local/<channel> on the phone
+    local: (ch, b) => { const f = localAddon && localAddon.phone && localAddon.phone[ch]; return typeof f === 'function' ? f(b || {}) : null; },
     chatPoster: (sid, p) => require('./transcript-chat').posterFor(core.findTranscript(sid), p),
     chatFile: (sid, p) => require('./transcript-chat').sentVideo(core.findTranscript(sid), p),
     usage: usageBoard,

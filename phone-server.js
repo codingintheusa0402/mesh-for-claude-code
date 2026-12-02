@@ -67,6 +67,13 @@ function createPhoneServer(ctx) {
       return;
     }
     const tok = u.searchParams.get('t') || req.headers['x-mesh-token'];
+    // add-ons for this machine (local/, gitignored): code files by name from local/phone/ (then local/renderer/ for
+    // shared views); their list and data calls need the token like every other endpoint
+    if (req.method === 'GET' && /^\/local\/[\w.-]+\.(js|css)$/.test(p)) {
+      const name = p.slice(7), f = ['phone', 'renderer'].map(d => path.join(ctx.root, 'local', d, name)).find(x => fs.existsSync(x));
+      if (!f) { res.writeHead(404); return res.end(); }
+      return fs.readFile(f, (err, data) => { if (err) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'text/plain', 'Cache-Control': 'no-cache' }); res.end(data); });
+    }
     if (p === '/manifest.webmanifest') {      // start_url carries the token so the home-screen app is paired
       if (!okToken(tok)) { res.writeHead(401); return res.end(); }
       res.writeHead(200, { 'Content-Type': MIME['.webmanifest'] });
@@ -104,6 +111,8 @@ function createPhoneServer(ctx) {
     if (p === '/api/ollama-credits') return json(res, 200, await require('./ollama-engine').credits());
     if (p === '/api/folders' && ctx.folders) return json(res, 200, { folders: ctx.folders() });          // for the other Mac's folder buttons
     if (p === '/api/folder-here' && ctx.folderHere) return json(res, 200, { here: !!ctx.folderHere(u.searchParams.get('rel') || '') });
+    if (p === '/api/local-addons') { let l = []; try { l = fs.readdirSync(path.join(ctx.root, 'local', 'phone')).filter(f => /^[\w.-]+\.(js|css)$/.test(f)).sort(); } catch { } return json(res, 200, l); }
+    if (p.startsWith('/api/local/') && ctx.local) { const ch = p.slice(11); if (!/^[\w-]+$/.test(ch)) return json(res, 404, {}); const b = req.method === 'POST' ? await body(req) : {}; const r = await ctx.local(ch, b); return r == null ? json(res, 404, { err: 'no such add-on' }) : json(res, 200, r); }
     if (p === '/api/usage' && ctx.usage) return json(res, 200, await ctx.usage.dash());                  // token usage (usage-main.js)
     if (p === '/api/usage/rows' && ctx.usage) return json(res, 200, await ctx.usage.rows(+u.searchParams.get('since') || 0));
     if (p === '/api/usage/session' && req.method === 'GET' && ctx.usage) { const sids = (u.searchParams.get('sids') || '').split(',').filter(Boolean); return json(res, 200, await ctx.usage.sessionLocal(sids)); }
