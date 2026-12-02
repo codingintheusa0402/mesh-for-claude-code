@@ -453,7 +453,8 @@ async function openHistory() {
 // ---------- terminal of an in-app session (one live stream at a time: full-screen sheet or the Split pane) ----------
 let termId = null, term = null, tes = null;
 const KEYS = [['Esc', '\x1b'], ['Tab', '\t'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['←', '\x1b[D'], ['→', '\x1b[C'], ['⏎', '\r'], ['^C', '\x03'], ['⇧Tab', '\x1b[Z']];
-const termControls = () => `<div class="keys">${KEYS.map(([l, k]) => `<button data-k="${encodeURIComponent(k)}">${l}</button>`).join('')}</div>
+// noKeys: the chat room has no Esc / Tab / arrow row (those belong to the terminal view), only the input pill
+const termControls = noKeys => (noKeys ? '' : `<div class="keys">${KEYS.map(([l, k]) => `<button data-k="${encodeURIComponent(k)}">${l}</button>`).join('')}</div>`) + `
     <div class="tin"><input class="tIn" placeholder="Type, then Send (adds Enter)" autocapitalize="off" autocorrect="off" enterkeyhint="send"><button class="tAtt" aria-label="Attach a photo or file">${ICON.plus}</button><button class="primary tGo" aria-label="Send">${ICON.up}</button></div>`;
 const TLH = 1.12;   // terminal line height: a little air between lines, like the Claude app's text
 function mountTerm(host, id, box, sid) {
@@ -621,8 +622,8 @@ function renderSplit(force) {
   const canSend = s.tty && s.kind !== 'bg';
   const ctlIn = `<div class="tin"><textarea id="pText" rows="1" placeholder="Message ${esc(s.name)}…"></textarea><button id="pAtt" aria-label="Attach a photo or file">${ICON.plus}</button><button class="primary" id="pSend" aria-label="Send">${ICON.up}</button></div>
           <div class="chips"><button id="pInt">Interrupt</button>${QUICK.slice(0, 5).map(c => `<button data-c="${c}">${c}</button>`).join('')}</div>`;
-  $('#pane').innerHTML = `<div id="paneHead"><div class="ph">${head}</div>${seg}${kind === 'term' ? '<button id="pFull" title="Full screen" aria-label="Full screen">' + ICON.expand + '</button>' : ''}<button id="pInfo" title="Details" aria-label="Details">${ICON.info}</button></div>` +
-    (chat ? `<div id="proom" class="room"></div>${kind === 'term' ? termControls() : canSend ? ctlIn : '<div class="meta">Background session — view only.</div>'}`
+  $('#pane').innerHTML = `<div id="paneHead"><div class="ph">${head}</div>${seg}${kind === 'term' && !seg ? '<button id="pFull" title="Full screen" aria-label="Full screen">' + ICON.expand + '</button>' : ''}<button id="pInfo" title="Details" aria-label="Details">${ICON.info}</button></div>` +
+    (chat ? `<div id="proom" class="room"></div>${kind === 'term' ? termControls(true) : canSend ? ctlIn : '<div class="meta">Background session — view only.</div>'}`
       : kind === 'term' ? `<div id="pxt"></div>${termControls()}`
       : `<div id="pScroll"><div id="pStats">${paneStats(s)}</div>${(s.tty && s.kind !== 'bg') ? `<div class="tin"><textarea id="pText" rows="2" placeholder="Message ${esc(s.name)}…"></textarea><button id="pAtt" aria-label="Attach a photo or file">${ICON.plus}</button><button class="primary" id="pSend" aria-label="Send">${ICON.up}</button></div>
           <div class="chips"><button id="pInt">Interrupt</button>${QUICK.slice(0, 5).map(c => `<button data-c="${c}">${c}</button>`).join('')}</div>` : '<div class="meta">Background session — view only.</div>'}<div id="pLog">${paneLog(s)}</div></div>`);
@@ -631,7 +632,7 @@ function renderSplit(force) {
   if (chat) {
     if (termId && sheetKind !== 'term') { tes && tes.close(); termId = null; }
     Room.mount($('#proom'), s); window.meshPinTerm = () => Room.pin();
-    if (kind === 'term') { $('#pFull').onclick = () => openTerminal(tid, s.sid); wireControls($('#pane'), tid, s.sid); }
+    if (kind === 'term') { if ($('#pFull')) $('#pFull').onclick = () => openTerminal(tid, s.sid); wireControls($('#pane'), tid, s.sid); }
     else if (canSend) {
       $('#pSend').onclick = async () => { const f = $('#pText'), typed = f.value, atts = f._atts || [], v = withAtts(typed, atts); if (!v) return;
         const r = await api('/api/send', { sid: s.sid, text: v }); if (r.ok === false || r.out === 'notfound') return toast('Send failed'); f.value = ''; Room.pending(s.sid, typed, takeAtts(f)); };
@@ -641,7 +642,7 @@ function renderSplit(force) {
       $('#pane').querySelectorAll('[data-c]').forEach(b => b.onclick = () => runCmd(s, b.dataset.c));
     }
   } else if (kind === 'term') {
-    $('#pFull').onclick = () => openTerminal(tid, s.sid);
+    if ($('#pFull')) $('#pFull').onclick = () => openTerminal(tid, s.sid);
     mountTerm($('#pxt'), tid, $('#pane'), s.sid);
   } else {
     if (termId && sheetKind !== 'term') { tes && tes.close(); }
@@ -830,7 +831,7 @@ $('#navBtn').onclick = () => toggleNav(); $('#scrim').onclick = () => toggleNav(
     if (e.touches.length !== 1 || Pager.busy()) return;
     const edge = t.clientX < 40;                                         // from the left edge: always a page/drawer swipe
     if (!open && !edge && e.target.closest('textarea, input, .sheet')) return;
-    if (!open && e.target.closest('.keys')) return;                       // the key row scrolls itself, never switches pages
+    if (!open && e.target.closest('.keys, #topR')) return;               // the key row and the header strip scroll themselves, never switch pages
     hs = open || edge ? null : scroller(e.target);
     onTerm = !edge && !!e.target.closest('#pxt, #xt');                  // over the terminal: clearly sideways only
     if (!open && view !== 'grid') renderDrawer();

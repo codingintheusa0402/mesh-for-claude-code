@@ -2,6 +2,11 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-02 — Phone: cleaner chat room and header
+- The chat room no longer shows the Esc / Tab / arrow key row; it stays in the Terminal view, where it is used.
+- The full-screen button is gone where the Chat / Terminal switch is shown (Terminal does the same).
+- The header pills (Display, switches) sit in a strip that slides sideways, so each keeps its whole name instead of "Displ…".
+
 ## 2026-12-02 — Add-on panels from local/renderer
 - Files in `local/renderer/` (gitignored, `*.js` and `*.css`) now load after the app (`renderer/local-addons.js`), so a team can add its own dockable panels without touching the app. A panel registers with `meshDock` and gets its data from `local/main.js` through `window.api.local('<channel>')`. Nothing loads when the folder is absent.
 

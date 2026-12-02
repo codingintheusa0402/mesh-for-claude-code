@@ -546,3 +546,16 @@ html.ct[data-theme="dark"] #proom .cr-dots i { background: #9a9a9a; }
   display: grid; place-items: center; background: rgba(0,0,0,.6) !important; color: #fff !important; font-size: 14px; line-height: 1; min-width: 0 !important; }
 /* the terminal's text can be long-pressed too (xterm draws real text rows) */
 #pxt .xterm, #pxt .xterm-rows, #xt .xterm, #xt .xterm-rows { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+
+/* header ribbon (2026-12-02): the host / Display / switch pills sit in one strip that slides sideways with a finger,
+   so every pill keeps its whole name ("Display ON", "Autopilot ON") instead of being cut to "Displ…". */
+#topR { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch; touch-action: pan-x;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%); padding: 0 8px; }
+#topR::-webkit-scrollbar { display: none; }
+#topR > .vnc { flex: none; display: flex; gap: 6px; } #topR > .vnc.hidden { display: none; }
+@media (max-width: 520px) {
+  #topR { max-width: 58vw; }
+  #disp .dbtn, #topSw .swtop { width: auto !important; max-width: none !important; padding: 0 10px !important; }
+  #disp .dbtn .swl, #topSw .swtop .swl { overflow: visible; text-overflow: clip; }
+}
