@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-02 — Add-on panels from local/renderer
+- Files in `local/renderer/` (gitignored, `*.js` and `*.css`) now load after the app (`renderer/local-addons.js`), so a team can add its own dockable panels without touching the app. A panel registers with `meshDock` and gets its data from `local/main.js` through `window.api.local('<channel>')`. Nothing loads when the folder is absent.
+
 ## 2026-12-01 — Chat rooms look like the phone app
 - Markdown tables in replies are drawn as tables (header, rows, column alignment), numbered lists as numbered lists, `---` as a rule.
 - Files a session sends you (SendUserFile) show as its message: the caption as text, pictures as pictures, videos as cards with their first frame and a play button (a click plays it in the Mac's player).

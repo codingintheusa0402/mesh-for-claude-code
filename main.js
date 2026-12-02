@@ -1325,6 +1325,8 @@ ipcMain.handle('session:stop', async (_e, pid) => {
 let localAddon = null;
 try { localAddon = require('./local/main.js')({ ipcMain, app, execFile, fs, path, HOME }); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') console.warn('[local add-on]', e.message); }
 if (localAddon && localAddon.features) Object.assign(FEATURES, localAddon.features);
+// its window side: local/renderer/*.js and *.css load after the app (renderer/local-addons.js); none when absent
+ipcMain.handle('local:addons', () => { try { return fs.readdirSync(path.join(__dirname, 'local', 'renderer')).filter(f => /^[\w.-]+\.(js|css)$/.test(f)).sort(); } catch { return []; } });
 
 // ---------------- background agents (`claude agents`, `claude --bg`) — core.js ----------------
 ipcMain.handle('agent:convert', (_e, sid, cwd, task) => convertToAgent(sid, cwd, task));

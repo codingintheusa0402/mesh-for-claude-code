@@ -166,4 +166,7 @@ contextBridge.exposeInMainWorld('api', {
     onResume: cb => ipcRenderer.on('phone:resume', (_e, sid, opts) => cb(sid, opts)),
   },
   debugShot: f => ipcRenderer.invoke('debug:shot', f),
+  // add-ons for this machine (local/, gitignored): the list of local/renderer files, and their own main-side calls
+  localAddons: () => ipcRenderer.invoke('local:addons'),
+  local: (ch, ...a) => ipcRenderer.invoke('local:' + String(ch), ...a),
 });
