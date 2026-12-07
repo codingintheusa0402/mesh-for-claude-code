@@ -2,6 +2,11 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-07 — Terminals readable in the light theme
+- In the chat theme's Light mode, terminals now use dark text and ANSI colours (GitHub Light) instead of the dark terminal theme's near-white text, which vanished on the white page.
+- Colours a program sets itself (Claude Code's own truecolor whites and greys) are darkened to at least 4.5:1 contrast against white (`minimumContrastRatio`). Text on its own coloured band, like the prompt row, keeps its colours.
+- Dark mode, Match System on a dark Mac and the default look are unchanged. Terminals repaint as soon as the theme switches.
+
 ## 2026-12-02 — Phone add-ons from local/phone
 - Files in `local/phone/` (gitignored) load in the phone page after it starts. An add-on adds a row to the ☰ menu with `meshPhone.addRow({ icon, label, open })`, draws in a sheet (`meshPhone.sheet`) and reads its data through `meshPhone.local('<channel>')`. That call goes to `/api/local/<channel>`, which needs the pairing token and is answered by `phone: { '<channel>': fn }` from `local/main.js`. A file not found in `local/phone/` is looked up in `local/renderer/`, so one view can serve both the Mac and the phone.
 

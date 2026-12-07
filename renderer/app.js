@@ -995,7 +995,19 @@ const TERM_THEMES = {
 };
 let termThemeId = TERM_THEMES[store.get('termTheme', 'dracula')] ? store.get('termTheme', 'dracula') : 'dracula';
 // the terminal shows the Mesh background through it (Kevin 11-13): a theme only sets the text and ANSI colours
-const termTheme = () => ({ ...TERM_THEMES[termThemeId].t, background: '#00000000', cursorAccent: '#07061c' });
+// Light page (the chat theme in Light, 12-07): the dark themes' near-white text vanished on it. Use dark text and ANSI colours
+// (GitHub Light), and let xterm darken any colour Claude Code sends itself (truecolor whites) to a 4.5:1 contrast against
+// white. The background stays see-through; its white RGB is only what the contrast is measured against.
+const termLight = () => document.body.classList.contains('chat-theme') && !document.body.classList.contains('ct-dark');
+const TERM_LIGHT = { foreground: '#1f2328', cursor: '#1f2328', cursorAccent: '#ffffff', selectionBackground: '#0969da33',
+  black: '#24292f', red: '#cf222e', green: '#116329', yellow: '#7d4e00', blue: '#0969da', magenta: '#8250df', cyan: '#1b7c83', white: '#6e7781',
+  brightBlack: '#57606a', brightRed: '#a40e26', brightGreen: '#1a7f37', brightYellow: '#633c01', brightBlue: '#218bff', brightMagenta: '#a475f9', brightCyan: '#3192aa', brightWhite: '#8c959f' };
+const termTheme = () => termLight() ? { ...TERM_LIGHT, background: '#ffffff00' } : { ...TERM_THEMES[termThemeId].t, background: '#00000000', cursorAccent: '#07061c' };
+const termContrast = () => termLight() ? 4.5 : 1;
+// the page switches light / dark (chat theme, Match System): repaint every terminal
+let termWasLight = null;
+new MutationObserver(() => { const l = termLight(); if (l === termWasLight) return; termWasLight = l;
+  for (const [, t] of terms) { t.term.options.theme = { ...termTheme() }; t.term.options.minimumContrastRatio = termContrast(); } }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 document.documentElement.style.setProperty('--termbg', 'transparent');
 function setTermTheme(id) {
   if (!TERM_THEMES[id]) return; termThemeId = id; store.set('termTheme', id);
@@ -1012,7 +1024,7 @@ document.fonts && document.fonts.load('12.5px "Mesh SF Mono"').then(f => { if (!
 const termOpts = () => ({
   fontFamily: TERM_FONT, fontSize: 12.5, lineHeight: 1.15, cursorBlink: !isSimple(), allowProposedApi: true, allowTransparency: true,
   macOptionIsMeta: true, macOptionClickForcesSelection: true, scrollback: 20000,   // ⌥-drag = the terminal's own selection (⌘C) even when Claude Code has the mouse
-  theme: { ...termTheme() },
+  theme: { ...termTheme() }, minimumContrastRatio: termContrast(),
 });
 // Notes-style editing keys for Claude Code's prompt, sent as the keys it understands: ⌘Z undo (Ctrl+_), ⌘←/→ line start/end,
 // ⌘⌫ delete to line start, ⌥←/→ word left/right, ⌥⌫ delete word. Claude Code has no text selection of its own, so ⌘⇧←/→
