@@ -181,10 +181,10 @@ Screenshots: [Chat theme](#chat-theme) in the Tour.
 **Look.** Light: white list and header, blue-grey rooms, yellow bubbles for your prompts, white replies with avatar and name. Dark (the messenger's macOS dark mode): a near-black list (#1E1E1E) beside a lighter icon rail, white names with grey previews and times, dark-grey pill filters with the selected one white, a #1C1C1C room with dark-grey replies, yellow bubbles for yours, a dark input bar whose **전송** button turns yellow when there is something to send. In both:
 
 - **Header**: usage, model and status pills as grey pills, the Mesh / Split / Grid switch as pill filters (the selected one filled), **+ New** in yellow; a mode switch that is ON stays red-orange.
-- **Sessions panel**: a left icon rail (Chats, New session, Token usage; at the bottom: open the list in its own window, Light / Dark, notifications, the star menu) beside the chat list (rounded-square avatar in the session's colour, bold name, grey latest line, time, red-orange unread badge, typing dots while it works, All / Unread / Working filters, search).
+- **Sessions panel**: a left icon rail (Chats, New session, Token usage; at the bottom: open the list in its own window, Light / Dark, notifications, the star menu) beside the chat list (rounded-square avatar in the session's colour, bold name, grey latest line, time, red-orange unread badge, typing dots while it works, All / Unread / Working filters, search). Right-click a chat (or "/hide" in its command menu) ▸ **Hide** folds it into one **Hidden** row at the bottom (kept by name across refreshes and restarts, not counted in Unread); right-click it there ▸ **Show** brings it back.
 - **Terminals tabs**: one pill per session with its avatar and unread badge; the selected one filled. A plain shell (or a session switched to its real terminal) keeps a dark background for its text colours.
 - **Mesh panel**: the orbit keeps its night sky; the Simple board becomes cards with avatar, bold name, host tag, grey model / tokens / age line and the unread badge.
-- **Rooms**: paste or drop pictures and files into the room's input box and they become chips sent with your message (a paste in the room is the room's own, not the terminal's; files for a session on the other Mac are uploaded there first). Before a send, leftovers of an old paste (`[Image #n]` tokens, paste-folder paths) in the session's input box are cleared; text a person typed there is never touched. A sent message shows once: its pending bubble is matched to the transcript by text, ignoring spacing, attached paths and image tags. Pictures show as pictures, files as file cards; a yellow **1** beside a message you sent until the session has it in its transcript (the messenger's read count); selected text shows in clear blue, also inside bubbles, lists and code (white on blue in your yellow bubbles).
+- **Rooms**: paste or drop pictures and files into the room's input box and they become chips sent with your message (a paste in the room is the room's own, not the terminal's; files for a session on the other Mac are uploaded there first). Before a send, leftovers of an old paste (`[Image #n]` tokens, paste-folder paths) in the session's input box are cleared; text a person typed there is never touched. A sent message shows once: its pending bubble is matched to the transcript by text, ignoring spacing, attached paths and image tags. Pictures show as pictures, files as file cards; a yellow **1** beside a message you sent until the session has it in its transcript (the messenger's read count); selected text shows in clear blue, also inside bubbles, lists and code (white on blue in your yellow bubbles). A message that didn't go stays with **Not sent** and a **Retry** button. When the session waits on a pick-one list in its terminal (a permission question, a plan approval, AskUserQuestion with option descriptions), the room shows it as a card above the input box with one button per option; a click picks it in the terminal, also for a session on the other Mac.
 
 **Windows of their own.** Everything stays docked in one window until you take something out:
 
@@ -272,6 +272,7 @@ session-refresh.js  Session refresh: handoff → fresh session → verification 
 lineage.js          Session lineage: one id for every generation of a refreshed session (token board rows, handoff stamp)
 preload.js     window.api bridge (contextIsolation)
 transcript-chat.js  A session's last messages from its transcript tail, for the chat theme (with attached pictures and files)
+auto-prompts.js     Automatic prompts: hash log (~/.config/mesh/auto_prompts.jsonl) + wake-line prefixes, so rooms show them as notices
 switches.js    Mode switches: ON/OFF JSON flags another tool reads, flipped from either Mac or the phone (confirmed first)
 pane-agents.js Watched agents: script loops in tmux windows shown in the Sessions list, view only
 model-fallback.js Model fallback: Opus outage → Sonnet per session, back after 10 min of Opus working
@@ -298,6 +299,10 @@ renderer/
   organism.js  Session "living universe" bubbles (nebula, fibres, sparks, heart-knot, glass rim)
   pixel.js     Pixel-mode renderer
   commands.js  Slash-command menu, quick chips, "/" autocomplete
+  header-order.js  Drag header pills to reorder (order kept by pill name)
+  seg-motion.js    Segmented header switches: fold to the chosen option, sliding highlight
+  privacy-key.js   ⌥M: hidden chats leave the screen (list row, tabs, grid cells, splits)
+  local-addons.js  Loads local/renderer/*.js and *.css after the app
   chat-theme.js / chat-theme.css  Optional chat theme (light / dark): Sessions as a chat list, each session as a chat room
   chatwin.html / chatwin.js  A room or the chat list in a window of its own (chat theme)
   history.js   All-sessions list, resume, rename, convert-to-agent, agents list
