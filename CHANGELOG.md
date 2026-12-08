@@ -2,6 +2,11 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-08 — Vacation mode: who is away
+- A switch's **Vacation mode** has a **Who** choice: **Me: someone else answers for me** (as before: hours, admin, interval, faster window) or **A coworker: mention me instead of them** (just the coworker's name and the dates).
+- A coworker's vacation is saved as `"who": "coworker"` with `"away": { "name" }` and doesn't change the switch's schedule or interval; your own vacation settings (hours, admin, interval) stay in the file for next time. The tool sends to you whatever it would have sent to or mentioned that coworker.
+- The header pill reads "<name> away" on those days (and "<name> away 12/10" before). A block without `who` is your own vacation, as before.
+
 ## 2026-12-08 — Artifacts button in the rail
 - The chat theme's left icon rail has an **Artifacts** button (page icon, under Code map). It opens your claude.ai artifacts gallery (claude.ai/code/artifacts) in the default browser, where you are signed in, so every artifact any session published is one click away.
 

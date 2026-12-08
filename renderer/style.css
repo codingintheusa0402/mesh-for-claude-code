@@ -764,6 +764,7 @@ body.simple .bcard.b-waiting { animation: bBlinkWarn 1.6s steps(1, end) infinite
 #ivMenu .swvRow > span { width: 46px; opacity: .7; }
 #ivMenu .swvRow input[type=text] { flex: 1; min-width: 120px; }
 #ivMenu .swvBody.off .swvRow { opacity: .45; }
+#ivMenu .swv.cw .swvMe, #ivMenu .swv:not(.cw) .swvAway { display: none; }   /* who = coworker: only dates + their name */
 .hpill.swvac { cursor: default; opacity: .75; }
 .hpill.swvac.on { opacity: 1; color: var(--ok, #5be3a4); border-color: currentColor; }
 

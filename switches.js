@@ -21,13 +21,23 @@ const fs = require('fs'), path = require('path'), os = require('os');
 // Optional "confirm": "both" (default) | "off" (ask only before turning it off) | "none".
 // Optional "vacation": true in a switch's config adds a vacation block to its menu, stored in the file as
 // "vacation": { "enabled", "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" (inclusive), "start": "HH:MM", "end": "HH:MM", "tz",
-//   "admin": { "name", ...ids the tool needs, kept as written }, "interval": <sec>, "peak": { "start", "end", "interval" } | null }.
+//   "admin": { "name", ...ids the tool needs, kept as written }, "interval": <sec>, "peak": { "start", "end", "interval" } | null,
+//   "who": "me" | "coworker", "away": { "name", ...ids } (who = coworker only) }.
+// who = "me" (default, also when missing): the owner is away and the admin stands in during those hours.
+// who = "coworker" (2026-12-08): the coworker named in "away" is out on those dates (whole days); the tool keeps its normal
+// schedule and interval, and whatever it would have sent to or mentioned that coworker goes to the owner instead. Hours,
+// interval and the admin are kept untouched for the next "me" vacation.
 // The tool decides what it does with it (e.g. runs inside those dates and hours at that interval, asking the admin instead of
 // the owner); Mesh only stores it, shows whether it is active and runs the tool once on save.
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 function vacationNow(v, now = Date.now()) {
   if (!v || !v.enabled) return { vacationActive: false, vacationState: 'off' };
   try {
+    if (v.who === 'coworker') {   // a coworker's days off: whole days, no change to the tool's own schedule or interval
+      const day = new Intl.DateTimeFormat('en-CA', { timeZone: v.tz || 'Asia/Seoul' }).format(new Date(now));
+      const st = day > v.to ? 'over' : day < v.from ? 'upcoming' : 'away';
+      return { vacationActive: false, vacationState: st, awayActive: st === 'away' };
+    }
     const f = new Intl.DateTimeFormat('en-CA', { timeZone: v.tz || 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(now));
     const g = t => f.find(x => x.type === t).value, day = `${g('year')}-${g('month')}-${g('day')}`, m = +g('hour') * 60 + +g('minute');
     if (day > v.to) return { vacationActive: false, vacationState: 'over' };
@@ -131,6 +141,18 @@ function createSwitches({ peer, machine }) {
         if (!s.vacation) return { ok: false, err: 'this switch has no vacation mode' };
         if (!v || typeof v.enabled !== 'boolean') return { ok: false, err: 'vacation needs enabled' };
         if (!DATE.test(v.from || '') || !DATE.test(v.to || '') || v.from > v.to) return { ok: false, err: 'pick a start and end date (end not before start)' };
+        const tzC = String(v.tz || s.scheduleTz || 'Asia/Seoul');
+        if (v.who === 'coworker') {   // a coworker is away: keep the owner's own vacation settings (hours, admin, interval) as they are
+          const nm = String((v.away && v.away.name) || '').trim().slice(0, 60);
+          if (v.enabled && !nm) return { ok: false, err: 'name the coworker who is away' };
+          try { new Intl.DateTimeFormat('en-US', { timeZone: tzC }); } catch { return { ok: false, err: 'unknown time zone: ' + tzC }; }
+          let old = {}; try { old = JSON.parse(fs.readFileSync(fileOf(s), 'utf8')).vacation || {}; } catch { }
+          const oldW = old.away || {}, away = { ...(oldW.name === nm ? oldW : {}), ...Object.fromEntries(Object.entries(v.away || {}).filter(([k, x]) => typeof x === 'string' && x.trim()).map(([k, x]) => [k, x.trim().slice(0, 200)])), name: nm };
+          const vac = { enabled: v.enabled, who: 'coworker', from: v.from, to: v.to, start: old.start || '08:30', end: old.end || '19:00', tz: tzC, admin: old.admin || {}, interval: old.interval || 300, peak: old.peak === undefined ? null : old.peak, away };
+          let state; try { state = writeLocal(s, { vacation: vac, runNow: new Date().toISOString() }, from); } catch (e) { return { ok: false, err: e.message }; }
+          if (s.kick) try { require('child_process').execFile('launchctl', ['kickstart', `gui/${process.getuid()}/${s.kick}`], () => { }); } catch { }
+          return { ok: true, state };
+        }
         if (!HM.test(v.start || '') || !HM.test(v.end || '') || v.start === v.end) return { ok: false, err: 'daily hours need a start and end (HH:MM), not the same' };
         const sec = x => Number.isInteger(+x) && +x >= 30 && +x <= 3600;
         if (!sec(v.interval)) return { ok: false, err: 'interval must be 30 s to 1 h' };
@@ -143,7 +165,7 @@ function createSwitches({ peer, machine }) {
         let old = {}; try { old = JSON.parse(fs.readFileSync(fileOf(s), 'utf8')).vacation || {}; } catch { }
         // the admin's ids (user, dm space, email) are the tool's: kept unless the name changes or the menu sends new ones
         const oldA = old.admin || {}, admin = { ...(oldA.name === name ? oldA : {}), ...Object.fromEntries(Object.entries(v.admin || {}).filter(([k, x]) => typeof x === 'string' && x.trim()).map(([k, x]) => [k, x.trim().slice(0, 200)])), name };
-        const vac = { enabled: v.enabled, from: v.from, to: v.to, start: v.start, end: v.end, tz, admin, interval: +v.interval, peak };
+        const vac = { enabled: v.enabled, who: 'me', from: v.from, to: v.to, start: v.start, end: v.end, tz, admin, interval: +v.interval, peak };
         let state; try { state = writeLocal(s, { vacation: vac, runNow: new Date().toISOString() }, from); } catch (e) { return { ok: false, err: e.message }; }
         if (s.kick) try { require('child_process').execFile('launchctl', ['kickstart', `gui/${process.getuid()}/${s.kick}`], () => { }); } catch { }
         return { ok: true, state };

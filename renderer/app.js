@@ -79,7 +79,8 @@ async function renderSwitchPills() {
     const paused = w.enabled && w.scheduled && !w.inWindow && !w.vacationActive;
     const cd = paused ? `<span class="hpill swcd paused" title="${esc(`${w.label} is outside its schedule (${schedText(w.schedule)}) — right-click the pill to change`)}">Paused until ${esc(whenShort(w.nextChange, w.schedule && w.schedule.tz))}</span>`
       : ivs && w.enabled && w.lastRun ? `<span class="hpill swcd" data-id="${esc(w.id)}" title="${esc(`Next ${w.label} check (every ${ivLabel(w)})${w.scheduled ? ' · schedule ' + schedText(w.schedule) : ''} — right-click the pill to change`)}">⏱ <b></b></span>` : '';
-    const vac = !w.offline && w.vacation && w.vacation.enabled && w.vacationState !== 'over' ? `<span class="hpill swvac${w.vacationActive ? ' on' : ''}" title="${esc(vacText(w))} — right-click the pill to change">${w.vacationActive ? 'Vacation · ' + esc(ivShort(w.vacationInterval)) : 'Vacation ' + esc(w.vacation.from.slice(5).replace('-', '/'))}</span>` : '';
+    const cw = w.vacation && w.vacation.who === 'coworker', cwName = cw ? esc((w.vacation.away && w.vacation.away.name) || '?') : '';
+    const vac = !w.offline && w.vacation && w.vacation.enabled && w.vacationState !== 'over' ? `<span class="hpill swvac${w.vacationActive || w.awayActive ? ' on' : ''}" title="${esc(vacText(w))} — right-click the pill to change">${cw ? (w.awayActive ? cwName + ' away' : cwName + ' away ' + esc(w.vacation.from.slice(5).replace('-', '/'))) : w.vacationActive ? 'Vacation · ' + esc(ivShort(w.vacationInterval)) : 'Vacation ' + esc(w.vacation.from.slice(5).replace('-', '/'))}</span>` : '';
     return `<span class="swgrp">${vac}<button class="hpill swpill ${w.offline ? 'err' : w.enabled ? 'on' : 'off'}" data-id="${esc(w.id)}" data-on="${w.enabled ? '0' : '1'}" ${w.offline ? 'disabled' : ''} title="${esc(tip + (ivs ? ` · checks every ${ivLabel(w)} (right-click to change)` : ''))}">${esc(name)} ${st}</button>${cd}</span>`;
   }).join('');
   swState = new Map((list || []).map(w => [w.id, w]));
@@ -142,6 +143,10 @@ function wireScheduleForm(m, w, shut) {
 const kstToday = (tz, add = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'Asia/Seoul' }).format(new Date(Date.now() + add * 864e5));
 function vacText(w) {
   const v = w.vacation; if (!v || !v.enabled) return 'Vacation mode is off';
+  if (v.who === 'coworker') {   // a coworker is out: the tool mentions / asks the owner instead of them
+    const st = { away: 'today', upcoming: 'starts ' + v.from, over: 'ended' }[w.vacationState] || '';
+    return `${(v.away && v.away.name) || '?'} away ${v.from === v.to ? v.from : v.from + ' → ' + v.to} · mentions meant for them go to me · ${st}`;
+  }
   const pk = v.peak && v.peak.interval ? `, every ${ivShort(v.peak.interval)} ${v.peak.start}–${v.peak.end}` : '';
   const st = { on: 'active now', peak: 'active now (peak)', upcoming: 'starts ' + v.from, 'today-off-hours': 'today, outside its hours', over: 'ended' }[w.vacationState] || '';
   return `Vacation ${v.from === v.to ? v.from : v.from + ' → ' + v.to} · ${v.start}–${v.end} · asks ${(v.admin && v.admin.name) || '?'} · every ${ivShort(v.interval)}${pk} · ${st}`;
@@ -149,23 +154,27 @@ function vacText(w) {
 function vacationForm(w) {
   const v = w.vacation || {}, tz = v.tz || w.scheduleTz || 'Asia/Seoul', tom = kstToday(tz, 1), pk = v.peak === undefined ? { start: '09:00', end: '10:00', interval: 60 } : v.peak;
   const ivOpts = cur => (w.intervals || []).map(i => `<option value="${i.sec}"${i.sec === cur ? ' selected' : ''}>${esc(i.label)}</option>`).join('');
-  return `<details class="swv"${v.enabled ? ' open' : ''}><summary class="smHead swsHead swvHead"><span>Vacation mode</span> <small>${esc(v.enabled ? (w.vacationActive ? 'active' : w.vacationState === 'over' ? 'ended' : 'set') : 'off')}</small></summary><div class="sws swvBody">
-    <label class="swsOn"><input type="checkbox" class="swvOn" ${v.enabled ? 'checked' : ''}> On: someone else answers for me</label>
+  const cw = v.who === 'coworker';
+  return `<details class="swv${cw ? ' cw' : ''}"${v.enabled ? ' open' : ''}><summary class="smHead swsHead swvHead"><span>Vacation mode</span> <small>${esc(v.enabled ? (w.vacationActive || w.awayActive ? 'active' : w.vacationState === 'over' ? 'ended' : 'set') : 'off')}</small></summary><div class="sws swvBody">
+    <label class="swsOn"><input type="checkbox" class="swvOn" ${v.enabled ? 'checked' : ''}> On</label>
+    <div class="swvRow"><span>Who</span><select class="swvW"><option value="me"${cw ? '' : ' selected'}>Me: someone else answers for me</option><option value="coworker"${cw ? ' selected' : ''}>A coworker: mention me instead of them</option></select></div>
     <div class="swvRow"><span>Dates</span><input type="date" class="swvF" value="${esc(v.from || tom)}"> – <input type="date" class="swvT" value="${esc(v.to || v.from || tom)}"></div>
-    <div class="swvRow"><span>Hours</span><input type="time" class="swvA" value="${esc(v.start || '08:30')}"> – <input type="time" class="swvB" value="${esc(v.end === '24:00' ? '23:59' : v.end || '19:00')}"></div>
-    <div class="swvRow"><span>Admin</span><input type="text" class="swvN" placeholder="who it asks instead of me" value="${esc((v.admin && v.admin.name) || '')}"></div>
-    <div class="swvRow"><span>Every</span><select class="swvI">${ivOpts(v.interval || 180)}</select></div>
-    <label class="swvRow swvPk"><input type="checkbox" class="swvPOn" ${pk && pk.interval ? 'checked' : ''}> Faster <input type="time" class="swvPA" value="${esc((pk && pk.start) || '09:00')}"> – <input type="time" class="swvPB" value="${esc((pk && pk.end) || '10:00')}"> <select class="swvPI">${ivOpts((pk && pk.interval) || 60)}</select></label>
+    <div class="swvRow swvAway"><span>Away</span><input type="text" class="swvX" placeholder="the coworker who is away" value="${esc((v.away && v.away.name) || '')}"></div>
+    <div class="swvRow swvMe"><span>Hours</span><input type="time" class="swvA" value="${esc(v.start || '08:30')}"> – <input type="time" class="swvB" value="${esc(v.end === '24:00' ? '23:59' : v.end || '19:00')}"></div>
+    <div class="swvRow swvMe"><span>Admin</span><input type="text" class="swvN" placeholder="who it asks instead of me" value="${esc((v.admin && v.admin.name) || '')}"></div>
+    <div class="swvRow swvMe"><span>Every</span><select class="swvI">${ivOpts(v.interval || 180)}</select></div>
+    <label class="swvRow swvPk swvMe"><input type="checkbox" class="swvPOn" ${pk && pk.interval ? 'checked' : ''}> Faster <input type="time" class="swvPA" value="${esc((pk && pk.start) || '09:00')}"> – <input type="time" class="swvPB" value="${esc((pk && pk.end) || '10:00')}"> <select class="swvPI">${ivOpts((pk && pk.interval) || 60)}</select></label>
     <div class="swsNow">${esc(vacText(w))}</div>
     <div class="swsBtns"><button type="button" class="swsSave swvSave">Save vacation</button></div></div></details>`;
 }
 function wireVacationForm(m, w, shut) {
   const f = m.querySelector('.swv'); if (!f) return; const q = c => f.querySelector(c);
-  const sync = () => q('.swvBody').classList.toggle('off', !q('.swvOn').checked); sync(); q('.swvOn').onchange = sync;
+  const sync = () => { q('.swvBody').classList.toggle('off', !q('.swvOn').checked); f.classList.toggle('cw', q('.swvW').value === 'coworker'); }; sync(); q('.swvOn').onchange = sync; q('.swvW').onchange = sync;
   q('.swvSave').onclick = async () => {
     const v = { enabled: q('.swvOn').checked, from: q('.swvF').value, to: q('.swvT').value, start: q('.swvA').value, end: q('.swvB').value,
       tz: (w.vacation && w.vacation.tz) || w.scheduleTz, admin: { name: q('.swvN').value.trim() }, interval: +q('.swvI').value,
-      peak: q('.swvPOn').checked ? { start: q('.swvPA').value, end: q('.swvPB').value, interval: +q('.swvPI').value } : null };
+      peak: q('.swvPOn').checked ? { start: q('.swvPA').value, end: q('.swvPB').value, interval: +q('.swvPI').value } : null,
+      who: q('.swvW').value, away: { name: q('.swvX').value.trim() } };
     const r = await window.api.switches.vacation(w.id, v).catch(e => ({ ok: false, err: e.message }));
     if (!r || !r.ok) return toast(`Couldn't save vacation mode: ${(r && r.err) || 'no answer'}`);
     shut(); renderSwitchPills(); toast(`${w.label}: ${vacText(r.state)}`);
