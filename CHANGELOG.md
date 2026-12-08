@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-08 — Artifacts button in the rail
+- The chat theme's left icon rail has an **Artifacts** button (page icon, under Code map). It opens your claude.ai artifacts gallery (claude.ai/code/artifacts) in the default browser, where you are signed in, so every artifact any session published is one click away.
+
 ## 2026-12-08 — Plain URLs are links
 - In the chat view (Mac and phone) and anywhere else Mesh shows markdown, a bare `https://…` URL in a session's reply is now a clickable link, not only `[text](url)`. A trailing `.` `,` `)` and similar stays outside the link, and a URL that is already a link is left alone. Links open in the default browser.
 
