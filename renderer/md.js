@@ -2,7 +2,9 @@
 function mdToHtml(src) {
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const inline = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
-    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank">$1</a>');
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank">$1</a>')
+    // bare URLs are links too (2026-12-08), except inside a link already made; a trailing . , ) etc. stays text
+    .split(/(<a [^>]*>.*?<\/a>)/).map((part, i) => i % 2 ? part : part.replace(/(^|[^\w"'=\/])(https?:\/\/[^\s<]*[^\s<.,;:!?)\]'"*])/g, '$1<a href="$2" target="_blank">$2</a>')).join('');
   // lists keep their kind (numbered → <ol>, 2026-12-01); a run of "| a | b |" lines with a |---| line is a table
   const out = [], stack = []; let code = false, buf = [];
   const closeLists = (to = 0) => { while (stack.length > to) out.push(`</${stack.pop()}>`); };

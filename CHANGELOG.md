@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-08 — Plain URLs are links
+- In the chat view (Mac and phone) and anywhere else Mesh shows markdown, a bare `https://…` URL in a session's reply is now a clickable link, not only `[text](url)`. A trailing `.` `,` `)` and similar stays outside the link, and a URL that is already a link is left alone. Links open in the default browser.
+
 ## 2026-12-07 — Terminals readable in the light theme
 - In the chat theme's Light mode, terminals now use dark text and ANSI colours (GitHub Light) instead of the dark terminal theme's near-white text, which vanished on the white page.
 - Colours a program sets itself (Claude Code's own truecolor whites and greys) are darkened to at least 4.5:1 contrast against white (`minimumContrastRatio`). Text on its own coloured band, like the prompt row, keeps its colours.
