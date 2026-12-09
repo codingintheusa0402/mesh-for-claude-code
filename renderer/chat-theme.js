@@ -620,10 +620,14 @@
 
   // ---------- the left icon rail (main window's Sessions panel and the detached list) ----------
   let railEl = null, railBox = null;
+  // add-on buttons (2026-12-09): a local add-on (renderer/local-addons.js) puts its panel on the rail with
+  // window.meshRail.add({ id, title, svg, click }); they sit under the app's own buttons, in the order added
+  const railExtra = [];
+  window.meshRail = { add(x) { if (!x || !x.id || typeof x.click !== 'function') return; const i = railExtra.findIndex(y => y.id === x.id); if (i >= 0) railExtra[i] = x; else railExtra.push(x); try { paintRail(); } catch { } } };
   function railHtml() {
     const dk = isDark(), b = (a, ic, title, cls = '') => `<span class="ct-ri${cls}" data-r="${a}" title="${esc(title)}">${ic}</span>`;
     return b('chats', SVG.chats, 'Chats', ' on')
-      + (DETACHED ? '' : b('new', SVG.plus, 'New session (⌘T)') + b('usage', SVG.usage, 'Token usage') + b('codemap', SVG.codemap, 'Code map') + b('artifacts', SVG.artifacts, 'Artifacts: your claude.ai artifacts, in a panel here'))
+      + (DETACHED ? '' : b('new', SVG.plus, 'New session (⌘T)') + b('usage', SVG.usage, 'Token usage') + b('codemap', SVG.codemap, 'Code map') + b('artifacts', SVG.artifacts, 'Artifacts: your claude.ai artifacts, in a panel here') + railExtra.map(x => b('x:' + x.id, x.svg || SVG.more, x.title || x.id)).join(''))
       + '<span class="ct-rsp"></span>'
       + (DETACHED ? b('dock', SVG.dock, 'Back into the main window') : b('pop', SVG.pop, 'Open the chat list in its own window (or drag the Sessions tab out of the window)'))
       + b('mode', dk ? SVG.sun : SVG.moon, dk ? 'Light' : 'Dark')
@@ -643,6 +647,7 @@
         else if (a === 'new') { try { openNew(); } catch { } }
         else if (a === 'usage') { try { openUsage(); } catch { } }
         else if (a === 'codemap') { try { window.api.codemap.hub(); } catch { } }
+        else if (a.startsWith('x:')) { const x = railExtra.find(y => 'x:' + y.id === a); if (x) try { x.click(); } catch { } }
         else if (a === 'artifacts') { if (window.openArtifacts) window.openArtifacts(); else window.open('https://claude.ai/code/artifacts', '_blank'); }   // the Artifacts panel (artifacts-panel.js)
         else if (a === 'pop') popSessions(null);
         else if (a === 'dock') window.api.chatWin.dock();

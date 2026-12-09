@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-09 — Add-on buttons on the rail
+- A local add-on can put its own button on the chat theme's left rail: `window.meshRail.add({ id, title, svg, click })`. The buttons sit under the app's own (Chats, New session, Token usage, Code map, Artifacts), with hover tips.
+
 ## 2026-12-09 — Artifacts panel in the app, hover tips
 - The rail's **Artifacts** button now opens an **Artifacts** dock panel inside Mesh (also in Window ▸ Panels) instead of the browser. It shows claude.ai's artifacts gallery; sign in to claude.ai in the panel once (its own saved sign-in). Bar: Back, Reload, All artifacts, the page address, Open in browser. claude.ai links stay in the panel, other links open in the browser. The page is loaded only while the panel is open, and dropped when you close it. In the compact window sizes (no dock) the button still opens the browser.
 - Hover tips: resting the pointer on a rail icon or on a top-bar pill or button shows what it is in a small bubble after about a third of a second (beside the rail icons, under the top bar items), in the theme's light or dark colours. They replace the slow native tooltips, which also vanished whenever a pill redrew.
