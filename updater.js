@@ -5,6 +5,7 @@
 // The restart runs in a detached helper: if the new version doesn't come up within 60 s it puts the previous one back.
 const fs = require('fs'), path = require('path'), { spawn } = require('child_process');
 const QUIET_RELOAD = 30, QUIET_RESTART = 600, EVERY = 60e3, STATE_MAX_AGE = 15 * 60e3;
+const STARTED = Date.now();
 
 function createUpdater({ app, powerMonitor, getWin, userData, sessions, inAppBusy, beforeQuit, log }) {
   const file = n => path.join(userData, n), read = n => { try { return JSON.parse(fs.readFileSync(file(n), 'utf8')); } catch { return null; } };
@@ -105,6 +106,9 @@ osascript -e 'display notification "The new version did not start, so the previo
   function check() {
     if (busy) return;
     const u = read('update.json'); if (!u || !u.commit || u.commit === running) return;
+    // written before this process started: the installed app (this build) is already that update or newer, so applying
+    // its hot copy would go backwards (2026-12-09: a restart picked up an older UI that way and lost the add-ons)
+    if (u.at && u.at < STARTED) return;
     const hold = read('update-hold.json'); if (hold && hold.commit === u.commit) return;
     const ui = u.mainSig && u.mainSig === build.mainSig && u.hot && fs.existsSync(path.join(u.hot, 'renderer', 'index.html'));
     const why = blocker(ui ? QUIET_RELOAD : QUIET_RESTART) || (inAppBusy() ? 'an in-app session is working or a session refresh is running' : null);

@@ -48,6 +48,7 @@ touch "$APP"                               # nudge Finder/Dock to refresh the ic
 if [ -n "$(pids)" ]; then
   HOT="$DATA/hot/$COMMIT"; mkdir -p "$HOT/node_modules"
   rsync -a --delete renderer phone "$HOT/"
+  if [ -d local/renderer ]; then mkdir -p "$HOT/local"; rsync -a --delete local/renderer "$HOT/local/"; fi   # add-ons load from ../local/renderer of the page
   for m in @xterm/xterm @xterm/addon-fit @xterm/addon-serialize animejs; do mkdir -p "$HOT/node_modules/$m"; rsync -a --delete "node_modules/$m/" "$HOT/node_modules/$m/"; done
   ls -1t "$DATA/hot" | tail -n +3 | while read -r old; do rm -r "$DATA/hot/$old"; done
   node -e "const b=require('./build-info.json');require('fs').writeFileSync(process.argv[1],JSON.stringify({...b,hot:process.argv[2],at:Date.now()}))" "$DATA/update.json" "$HOT"
