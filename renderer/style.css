@@ -819,3 +819,20 @@ body.cover .tab.priv, body.cover .term.priv { display: none !important; }
 body.chat-theme #pillRow .hdr-lift { background-color: var(--ct-list, #1e1e1e) !important; }
 body.simple #pillRow > #swBar > .swgrp, body.simple #pillRow > #health > .hpill { transition: none; }
 @media (prefers-reduced-motion: reduce) { #pillRow > #swBar > .swgrp, #pillRow > #health > .hpill { transition: none; } }
+
+/* Artifacts panel (artifacts-panel.js): a slim bar, and the webview layer that sits over the panel's body */
+.art-panel { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.art-bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line, rgba(255,255,255,.1)); font-size: 12px; flex: none; }
+.art-b { background: transparent; border: 1px solid var(--line, rgba(255,255,255,.14)); color: inherit; border-radius: 7px; padding: 3px 9px; cursor: pointer; font: inherit; }
+.art-b:hover { background: rgba(127,127,127,.15); }
+.art-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .55; }
+.art-slot { flex: 1; min-height: 0; }
+.art-layer { position: fixed; z-index: 40; display: none; }
+.art-layer webview { width: 100%; height: 100%; display: flex; }
+
+/* hover tips (tips.js) */
+.mtip { position: fixed; z-index: 100000; pointer-events: none; opacity: 0; transition: opacity .12s; max-width: 380px; white-space: pre-line;
+  background: #2b2b2d; color: #ececec; border: 1px solid rgba(255,255,255,.16); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; line-height: 1.35;
+  box-shadow: 0 6px 18px rgba(0,0,0,.35); left: -999px; top: -999px; }
+.mtip.on { opacity: 1; }
+body.chat-theme:not(.ct-dark) .mtip { background: #fff; color: #1f2328; border-color: rgba(0,0,0,.14); box-shadow: 0 6px 18px rgba(0,0,0,.14); }

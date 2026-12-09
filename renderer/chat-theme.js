@@ -623,7 +623,7 @@
   function railHtml() {
     const dk = isDark(), b = (a, ic, title, cls = '') => `<span class="ct-ri${cls}" data-r="${a}" title="${esc(title)}">${ic}</span>`;
     return b('chats', SVG.chats, 'Chats', ' on')
-      + (DETACHED ? '' : b('new', SVG.plus, 'New session (⌘T)') + b('usage', SVG.usage, 'Token usage') + b('codemap', SVG.codemap, 'Code map') + b('artifacts', SVG.artifacts, 'Artifacts (your claude.ai artifacts gallery)'))
+      + (DETACHED ? '' : b('new', SVG.plus, 'New session (⌘T)') + b('usage', SVG.usage, 'Token usage') + b('codemap', SVG.codemap, 'Code map') + b('artifacts', SVG.artifacts, 'Artifacts: your claude.ai artifacts, in a panel here'))
       + '<span class="ct-rsp"></span>'
       + (DETACHED ? b('dock', SVG.dock, 'Back into the main window') : b('pop', SVG.pop, 'Open the chat list in its own window (or drag the Sessions tab out of the window)'))
       + b('mode', dk ? SVG.sun : SVG.moon, dk ? 'Light' : 'Dark')
@@ -643,7 +643,7 @@
         else if (a === 'new') { try { openNew(); } catch { } }
         else if (a === 'usage') { try { openUsage(); } catch { } }
         else if (a === 'codemap') { try { window.api.codemap.hub(); } catch { } }
-        else if (a === 'artifacts') window.open('https://claude.ai/code/artifacts', '_blank');   // opens in the browser, where claude.ai is signed in
+        else if (a === 'artifacts') { if (window.openArtifacts) window.openArtifacts(); else window.open('https://claude.ai/code/artifacts', '_blank'); }   // the Artifacts panel (artifacts-panel.js)
         else if (a === 'pop') popSessions(null);
         else if (a === 'dock') window.api.chatWin.dock();
         else if (a === 'mode') set(isDark() ? 'light' : 'dark');

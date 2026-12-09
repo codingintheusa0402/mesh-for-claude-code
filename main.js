@@ -84,6 +84,11 @@ async function ensureOperators() {
   }
 }
 if (!process.env.MESH_QA_NO_OPERATORS) app.whenReady().then(() => setTimeout(() => { ensureOperators(); setInterval(ensureOperators, 60e3); }, 120e3));
+// the Artifacts panel's webview: a claude.ai link that opens a new window stays in the panel, anything else goes to the browser
+app.on('web-contents-created', (_e, wc) => {
+  if (wc.getType() !== 'webview') return;
+  wc.setWindowOpenHandler(({ url }) => { if (/^https:\/\/claude\.ai\//.test(url)) wc.loadURL(url); else if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+});
 const ptys = new Map();          // id -> { proc, title, kind, cwd }
 let win = null;
 let nextId = 1;
@@ -93,7 +98,12 @@ function createWindow() {
     width: 1680, height: 1020, minWidth: 340, minHeight: 240,
     backgroundColor: '#05060a', title: APP_NAME,
     ...(IS_WIN ? { autoHideMenuBar: true } : { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 14 } }),
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: true },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: true, webviewTag: true },
+  });
+  // the Artifacts panel's <webview> (renderer/artifacts-panel.js): claude.ai only, no preload, no node, sandboxed
+  win.webContents.on('will-attach-webview', (e, wp, params) => {
+    if (!/^https:\/\/claude\.ai\//.test(params.src || '') || params.partition !== 'persist:claude-artifacts') return e.preventDefault();
+    delete wp.preload; wp.nodeIntegration = false; wp.contextIsolation = true; wp.sandbox = true;
   });
   if (process.env.MESH_SIZE) { const [w, h] = process.env.MESH_SIZE.split('x').map(Number); win.setSize(w, h); }   // test runs
   else keepOnScreen(loadBounds());
