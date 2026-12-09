@@ -4,6 +4,7 @@ Newest first. Older changes are in the git log.
 
 ## 2026-12-09 — No backwards updates; add-ons survive a UI update
 - After a restart, an update note left from an earlier install could make the app swap in an older UI copy (it then missed later fixes and the add-ons). The app now ignores an update note written before it started.
+- A change to this machine's add-ons alone now counts as an update too (the build id gets a short add-on suffix, e.g. `faea127+3f2a`), so it reaches the running app.
 - A UI-only update (applied without a restart) now carries this machine's add-ons (`local/renderer/`) along, so their panels and rail buttons stay.
 
 ## 2026-12-09 — Refresh on request
