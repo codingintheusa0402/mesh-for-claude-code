@@ -5,6 +5,7 @@
   let files = []; try { files = await window.api.localAddons(); } catch { }
   for (const f of files) {
     if (f.endsWith('.css')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '../local/renderer/' + f; document.head.append(l); }
-    else { const s = document.createElement('script'); s.src = '../local/renderer/' + f; s.onerror = () => console.warn('[local add-on] failed', f); document.body.append(s); }
+    else { const s = document.createElement('script'); s.async = false; s.src = '../local/renderer/' + f;   // async = false: they run in name order (an injected script is async by default, so a panel could run before the file it needs; 2026-12-09)
+    s.onerror = () => console.warn('[local add-on] failed', f); document.body.append(s); }
   }
 })();

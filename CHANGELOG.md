@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-09 — Add-ons load in order
+- Add-on scripts in `local/renderer/` now always run in name order. They were injected as async scripts, so after some launches a panel ran before a file it depends on and quietly didn't load (its rail button and panel were missing until the next launch).
+
 ## 2026-12-09 — Add-on buttons on the rail
 - A local add-on can put its own button on the chat theme's left rail: `window.meshRail.add({ id, title, svg, click })`. The buttons sit under the app's own (Chats, New session, Token usage, Code map, Artifacts), with hover tips.
 
