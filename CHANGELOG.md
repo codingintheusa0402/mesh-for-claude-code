@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-09 — Refresh on request
+- A session can ask for its own refresh: write `~/.mesh/refresh-requests/<session name>` with the reason on the first line. Session refresh picks it up at the first safe moment (never while the session works, runs sub-agents, background tasks or child jobs; retried every 30 minutes), logs it as `requested: <reason>`, and deletes the file after a successful refresh.
+
 ## 2026-12-09 — Add-ons load in order
 - Add-on scripts in `local/renderer/` now always run in name order. They were injected as async scripts, so after some launches a panel ran before a file it depends on and quietly didn't load (its rail button and panel were missing until the next launch).
 

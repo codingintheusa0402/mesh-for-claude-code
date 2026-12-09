@@ -20,7 +20,7 @@
 // Idle park (2026-11-13): a session nobody used for idleHours (48) with nothing running writes its handoff and closes,
 // freeing memory; it is listed under Parked and comes back from the handoff on Resume (unpark), as the next generation.
 // Triggers: nightly at a set time (per session: nightly / weekends / Sundays / never), context past the cap, today's tokens far above
-// normal, "Refresh now". Never while a session works, waits for you, runs sub-agents, background tasks or child jobs
+// normal, a request file (~/.mesh/refresh-requests/<name>), "Refresh now". Never while a session works, waits for you, runs sub-agents, background tasks or child jobs
 // (Claude Bash tasks, Hermes background processes, tmux jobs in its folder: jobsOf), or (loops) is
 // due to tick within 5 minutes; a blocked nightly refresh retries every 30 min until 07:00, then the next night. Only the
 // context trigger refreshes despite running jobs: they are listed in the handoff, taken over by the new session, never killed,
@@ -38,6 +38,14 @@ const LOG = tilde(process.env.MESH_REFRESH_LOG || LOCAL.log || '~/.mesh/session-
 const ARCHIVE = tilde(LOCAL.archive || '~/.mesh/session-archive');
 const FALLBACK = tilde(process.env.MESH_HANDOFFS || LOCAL.handoffs || '~/.mesh/handoffs');
 const ARCHIVE_DAYS = 7, RETRY = 30 * 60e3;
+// Request files (2026-12-09): a session (or its watchdog) asks for its own refresh by writing ~/.mesh/refresh-requests/<session name>;
+// the first line is the reason. Same safety as nightly (never while it works, runs sub-agents, background tasks or child jobs,
+// retried every 30 min), not held by working hours; the file is deleted after a successful refresh.
+const REQUESTS = tilde(process.env.MESH_REFRESH_REQUESTS || LOCAL.requests || '~/.mesh/refresh-requests');
+const reqFile = name => path.join(REQUESTS, String(name).replace(/[\/\0]/g, '_'));
+function requestOf(name) {
+  try { const l = fs.readFileSync(reqFile(name), 'utf8').split('\n')[0].trim().slice(0, 120); return 'requested: ' + (l || 'no reason given'); } catch { return null; }
+}
 const MODES = ['nightly', 'weekends', 'sunday', 'exclude'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const q1 = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
@@ -606,6 +614,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
         await sleep(5000); strays(name, s, kids, newSid);
       }
       log(`DONE  ${name}: ${s.sid.slice(0, 13)} → ${newSid.slice(0, 13)} in ${cfg.last[name].secs}s; handoff ${hand.replace(HOME, '~')}`);
+      try { fs.unlinkSync(reqFile(name)); log(`REQ   ${name}: refresh request file removed`); } catch { }       // any successful refresh answers a pending request
       journal(null);
       if (draft) {                        // the box of the new session gets the unsent text back, not sent
         for (let i = 0; i < 120 && live(newSid) && live(newSid).health === 'working'; i++) await sleep(5000);
@@ -755,8 +764,8 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     for (const s of list) {
       if ((cfg.flushSkip || {})[s.name] === today) continue;                                  // its flush went unconfirmed today
       if (s.parent && list.some(p => p.sid === s.parent && dueNightly(p, now))) continue;      // its parent goes first
-      const why = dueNightly(s, now) ? 'nightly' : overUse(s); if (!why) continue;
-      const busy = busyOf(s.name, now);
+      const why = dueNightly(s, now) ? 'nightly' : overUse(s) || requestOf(s.name); if (!why) continue;
+      const busy = /^requested: /.test(why) ? null : busyOf(s.name, now);      // the session asked for it itself: working hours don't hold it
       if (busy) {
         const full = busy.valve && s.ctx && s.ctxMax && s.ctx >= 0.9 * s.ctxMax;
         if (!full) { if ((cfg.busyLogged || (cfg.busyLogged = {}))[s.name] !== today + why.slice(0, 7)) { cfg.busyLogged[s.name] = today + why.slice(0, 7); save(); log(`HOLD  ${s.name}: ${why}, but inside its working hours (until ${busy.until}): refresh waits`); } continue; }
@@ -774,7 +783,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
         if (lr && lr.to === s.sid && lr.startCtx && s.ctx && s.ctx - lr.startCtx < 15e3) { (cfg.idleSkip || (cfg.idleSkip = {}))[s.name] = today; save(); log(`SKIP  ${s.name}: context grew only ${Math.round((s.ctx - lr.startCtx) / 1e3)}K since its last refresh, nightly refresh skipped today`); continue; }
         if (lu != null && !(lu > since)) { (cfg.idleSkip || (cfg.idleSkip = {}))[s.name] = today; save(); log(`SKIP  ${s.name}: no work since ${new Date(since).toLocaleString('sv-SE').slice(0, 16)}, nightly refresh skipped today`); continue; }
       }
-      const k = s.name + '|' + why, tried = cfg.tried[k] || 0;
+      const k = s.name + '|' + (/^requested: /.test(why) ? 'request' : why), tried = cfg.tried[k] || 0;
       if (now - tried < RETRY) continue;                                    // a blocked session is tried again every 30 minutes
       cfg.tried[k] = now; save();
       const r = await refresh(s, why, { force: /^context /.test(why) }); if (r.ok) return;   // only the context trigger refreshes despite running jobs
