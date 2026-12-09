@@ -16,7 +16,7 @@ COMMIT=${MESH_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || date +%s)}
 # this Mac's add-ons (local/, gitignored) count too: a change there alone must still reach the running app (2026-12-09)
 if [ -d local ]; then COMMIT="$COMMIT+$(find local -type f ! -name .DS_Store -print0 | sort -z | xargs -0 md5 -q | md5 -q | cut -c1-4)"; fi
 SUBJECT=${MESH_SUBJECT:-$(git log -1 --format=%s 2>/dev/null)}
-MAINSIG=$( { find . -maxdepth 1 -type f \( -name '*.js' -o -name '*.json' \) ! -name build-info.json; find local scripts -type f -name '*.js' 2>/dev/null; } | sort | xargs md5 -q | md5 -q)
+MAINSIG=$( { find . -maxdepth 1 -type f \( -name '*.js' -o -name '*.json' \) ! -name build-info.json; find local scripts -type f \( -name '*.js' -o -name '*.json' \) 2>/dev/null; } | sort | xargs md5 -q | md5 -q)
 node -e "require('fs').writeFileSync('build-info.json',JSON.stringify({commit:process.argv[1],subject:process.argv[2],mainSig:process.argv[3]}))" "$COMMIT" "$SUBJECT" "$MAINSIG"
 # every module the app requires must be packed (2026-11-07: a new file missing from package.json "files" made a build that couldn't start)
 node -e "
