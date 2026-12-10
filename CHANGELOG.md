@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-11 — A garbled grading reply no longer fails a refresh
+- Session refresh has a small model write and grade the check questions. Now and then its reply was not valid JSON and the refresh was dropped, though the session's answers were never judged. It is now asked once more; if that reply is broken too, the refresh still fails and the old session stays. The pass mark is unchanged.
+
 ## 2026-12-10 — A stuck process check can't freeze the app
 - Session refresh listed running processes with `ps` and no time limit; one `ps` that never returned froze the whole app (window, phone page, refreshes). Every such call now has a limit and is killed when it passes it.
 - If the process list doesn't answer, a session counts as busy: it is not refreshed, parked or closed (before, a failed check looked like "nothing is running"). It is tried again later, and the log says why.

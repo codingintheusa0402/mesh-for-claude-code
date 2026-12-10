@@ -383,7 +383,15 @@ function createRefresh(ctx) {
       p.stdin.end(prompt);
     });
   }
-  const judge = (useOllama, prompt) => (useOllama ? ollama(prompt) : haiku(prompt)).then(t => { const m = /\{[\s\S]*\}/.exec(t); return JSON.parse(m ? m[0] : t); });
+  // the small model now and then returns broken JSON (an unescaped quote): ask once more, then give up (the refresh fails safely)
+  const asJson = t => { const m = /\{[\s\S]*\}/.exec(t); return JSON.parse(m ? m[0] : t); };
+  async function judge(useOllama, prompt) {
+    const call = useOllama ? ollama : haiku, t = await call(prompt);
+    try { return asJson(t); } catch (e) {
+      log('WARN  the grading model returned broken JSON, asking once more: ' + e.message);
+      return asJson(await call(prompt + '\n\nReturn one valid JSON object and nothing else. Inside strings use no double quotes and no line breaks.'));
+    }
+  }
   async function verify(name, kind, newSid, handText, useOllama, nonce, rb = []) {
     const ex = extraFor(name), rbh = rulebookHeads(rb);
     const vfl = (ex.verifyFiles || []).filter(f => fs.existsSync(tilde(f)));
