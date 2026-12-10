@@ -218,7 +218,7 @@ ipcMain.handle('pty:spawn', async (_e, opts) => {
     // already running on this Mac (11-14: after a reboot the boot script and Mesh's reopen both resumed AI Trader): no second copy
     if (rsid) {
       let running = ((lastSnap && lastSnap.sessions) || []).some(s => s.sid === rsid && !s.onPeer);
-      if (!running) try { running = execFileSync('/bin/ps', ['-axww', '-o', 'command='], { timeout: 3000 }).toString().split('\n').some(l => /(^|\/)claude\s/.test(l) && new RegExp('--(resume|session-id)[ =]' + rsid + '\\b').test(l)); } catch { }
+      if (!running) try { running = execFileSync('/bin/ps', ['-axww', '-o', 'command='], { timeout: 3000, killSignal: 'SIGKILL' }).toString().split('\n').some(l => /(^|\/)claude\s/.test(l) && new RegExp('--(resume|session-id)[ =]' + rsid + '\\b').test(l)); } catch { }
       if (running) return { id: null, note: 'That session is already running on this Mac: not opening a second copy' };
       // one lineage, one copy (2026-11-15): not on the other Mac either, and not an older generation of a session that runs
       const all = ((peerLink && lastSnap ? peerLink.merge(lastSnap) : lastSnap) || { sessions: [] }).sessions || [];
@@ -1261,7 +1261,7 @@ const TRASH_MIN_AGE = 7 * 864e5;
 function trashBlocker(sid, f) {
   const ud = app.getPath('userData'), read = n => { try { return fs.readFileSync(path.join(ud, n), 'utf8'); } catch { return ''; } };
   try { if (Date.now() - fs.statSync(f).mtimeMs < TRASH_MIN_AGE) return 'active in the last 7 days'; } catch { return 'no transcript'; }
-  try { if (require('child_process').execFileSync('/bin/ps', ['-axww', '-o', 'command'], { encoding: 'utf8', timeout: 5000 }).includes(sid)) return 'running'; }
+  try { if (require('child_process').execFileSync('/bin/ps', ['-axww', '-o', 'command'], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' }).includes(sid)) return 'running'; }
   catch { return 'could not check running sessions'; }
   if (read('last-sessions.json').includes(sid) || read('running.json').includes(sid)) return 'in the restore list';
   if (read('trash-keep.json').includes(sid)) return 'on the keep list';

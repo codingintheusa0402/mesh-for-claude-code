@@ -53,7 +53,7 @@ module.exports = function createPanes({ ptyBus }) {
     if (Date.now() - lastPs > 5000) {                       // which file each tmux pipe really writes to (one ps, every 5 s)
       lastPs = Date.now(); theirs = new Map();
       try {
-        for (const l of execFileSync('/bin/ps', ['-axww', '-o', 'command='], { timeout: 3000 }).toString().split('\n')) {
+        for (const l of execFileSync('/bin/ps', ['-axww', '-o', 'command='], { timeout: 3000, killSignal: 'SIGKILL' }).toString().split('\n')) {
           const m = /^sh -c cat >> '(.*\/mesh-panes\/_(\d+)\.raw)'$/.exec(l.trim()); if (m) theirs.set('%' + m[2], [...(theirs.get('%' + m[2]) || []), m[1]]);
         }
       } catch { theirs = null; }
@@ -172,7 +172,7 @@ module.exports = function createPanes({ ptyBus }) {
   // start a program in its own window of a detached tmux session: it keeps running when the app quits
   const available = () => fs.existsSync(BIN);
   async function spawnPane({ session, cwd, title, shell, args, env: extra, cols, rows }) {
-    const has = tmuxSync(['has-session', '-t', session]) !== '' || (() => { try { execFileSync(BIN, ['has-session', '-t', session], { env, stdio: 'ignore' }); return true; } catch { return false; } })();
+    const has = tmuxSync(['has-session', '-t', session]) !== '' || (() => { try { execFileSync(BIN, ['has-session', '-t', session], { env, stdio: 'ignore', timeout: 10000 }); return true; } catch { return false; } })();
     const E = Object.entries(extra || {}).flatMap(([k, v]) => ['-e', `${k}=${v}`]), name = String(title || 'session').replace(/[.:]/g, '-').slice(0, 40);
     const fmt = ['-P', '-F', '#{pane_id}', '-c', cwd, '-n', name, ...E];
     const out = has ? tmuxSync(['new-window', '-d', '-t', session + ':', ...fmt, shell, ...args])

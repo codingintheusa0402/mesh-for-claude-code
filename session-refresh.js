@@ -276,8 +276,9 @@ function createRefresh(ctx) {
       }
     } else if (s.pid) {
       const all = descendants(s.pid);
-      for (const k of all.filter(k => k.ppid === s.pid && !HELPER.test(k.cmd))) {
-        const kids = descendants(k.pid).filter(x => !HELPER.test(x.cmd));
+      if (!all) out.push({ kind: 'unknown (the process list did not answer)', pid: 0, cmd: '' });   // unknown counts as a running job
+      for (const k of (all || []).filter(k => k.ppid === s.pid && !HELPER.test(k.cmd))) {
+        const kids = (descendants(k.pid) || []).filter(x => !HELPER.test(x.cmd));
         const shown = /shell-snapshots/.test(k.cmd) ? (kids[0] ? kids[0].cmd : k.cmd.replace(/^.*?&&\s*/, '')) : k.cmd;
         out.push({ kind: 'background task', pid: k.pid, cmd: shown.slice(0, 160) });
       }
@@ -327,7 +328,8 @@ function createRefresh(ctx) {
     if (s.kind !== 'hermes' && ctx.paneAgent) { const ag = ctx.paneAgent(s.pane); if (ag) return `its input box is on sub-agent @${ag} (switch back to the main conversation)`; }   // typed text would go to the agent
     if ((s.roots || []).some(r => r.kind === 'monitor' && Date.now() - r.at < 10 * 60e3)) return 'a monitor is running';
     const bg = backgroundOf(s); if (bg && !force) return 'background tasks (' + bg + ')';
-    const js = jobsOf(s); if (js.length && !force) return `${js.length} child job(s) still running (${js.map(j => j.kind).join(', ')})`;
+    const js = jobsOf(s); if (js.some(j => /^unknown/.test(j.kind))) return 'the process list did not answer';      // never even when forced
+    if (js.length && !force) return `${js.length} child job(s) still running (${js.map(j => j.kind).join(', ')})`;
     // unsent text no longer blocks: it is saved, cleared, and typed back into the new session (refresh step 0)
     if (!manual && ctx.quietFor() < 60) return 'you are typing in Mesh' + (ctx.quietWhy ? ' (' + ctx.quietWhy() + ')' : '');      // automatic refreshes wait for a quiet minute
     const lp = loopInfo(s); if (lp && lp.next - Date.now() < 5 * 60e3 && lp.next - Date.now() > -10 * 60e3) return 'its loop ticks within 5 minutes';
@@ -421,8 +423,8 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
 
   function engineOf(s) {
     try {
-      const pp = String(execFileSync('/bin/ps', ['-o', 'ppid=', '-p', String(s.pid)])).trim();
-      const cmd = pp ? String(execFileSync('/bin/ps', ['-o', 'command=', '-p', pp])) : '';
+      const pp = String(execFileSync('/bin/ps', ['-o', 'ppid=', '-p', String(s.pid)], PS)).trim();
+      const cmd = pp ? String(execFileSync('/bin/ps', ['-o', 'command=', '-p', pp], PS)) : '';
       const m = /ollama launch claude --model (\S+)/.exec(cmd); if (m) return { ollama: m[1] };
     } catch { }
     const fb = ctx.modelFor && ctx.modelFor(s.name); if (fb) return { model: fb };   // an Opus outage fallback is on (model-fallback.js)
@@ -430,9 +432,19 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     if (set && /^(opus|sonnet|haiku|fable|claude-[\w.-]+)$/.test(set)) return { model: set };
     return { model: /^claude-[\w.-]+$/.test(s.model || '') ? s.model : null };
   }
+  // ps runs synchronously in the main process, so it always has a time limit: one that never returned froze the whole app
+  // for hours (2026-12-10). SIGKILL, since the call only ends once the child is really gone.
+  const PS = { timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 32e6 };
+  function psRows() {
+    try {
+      const rows = String(execFileSync(process.env.MESH_QA_PS || '/bin/ps', ['-axo', 'pid=,ppid=,%cpu=,command='], PS)).split('\n').map(l => l.trim().split(/\s+/)).filter(r => r.length > 3).map(r => ({ pid: +r[0], ppid: +r[1], cpu: +r[2], cmd: r.slice(3).join(' ') }));
+      return rows.length ? rows : null;
+    } catch (e) { log('WARN  ps did not answer: ' + String(e.code || e.message).slice(0, 80)); return null; }
+  }
   // the processes under a session (its background shells, servers, watchers), to check after it is closed
+  // null = ps did not answer: unknown, never "nothing is running" (callers must treat it as busy)
   function descendants(pid) {
-    let rows = []; try { rows = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,%cpu=,command='])).split('\n').map(l => l.trim().split(/\s+/)).filter(r => r.length > 3).map(r => ({ pid: +r[0], ppid: +r[1], cpu: +r[2], cmd: r.slice(3).join(' ') })); } catch { }
+    const rows = psRows(); if (!rows) return null;
     const out = [], want = new Set([pid]);
     for (let changed = true; changed;) { changed = false; for (const r of rows) if (want.has(r.ppid) && !want.has(r.pid)) { want.add(r.pid); out.push(r); changed = true; } }
     return out;
@@ -528,7 +540,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
         if (matchAny(cfg.reportOn, name)) ctx.report(`[session refresh] ${name}: parked after ${cfg.parked[name].idleH} h idle (handoff ${hand.replace(HOME, '~')}).`);
         journal(null); running = null; return { ok: true, parked: true };
       }
-      const loop = loopInfo(s), kids = descendants(s.pid);
+      const loop = loopInfo(s), kids = descendants(s.pid) || [];
       // 2. the new session, next to the old one
       step('start');
       if (isH) {

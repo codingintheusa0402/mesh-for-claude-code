@@ -2,6 +2,10 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-10 — A stuck process check can't freeze the app
+- Session refresh listed running processes with `ps` and no time limit; one `ps` that never returned froze the whole app (window, phone page, refreshes). Every such call now has a limit and is killed when it passes it.
+- If the process list doesn't answer, a session counts as busy: it is not refreshed, parked or closed (before, a failed check looked like "nothing is running"). It is tried again later, and the log says why.
+
 ## 2026-12-09 — No backwards updates; add-ons survive a UI update
 - After a restart, an update note left from an earlier install could make the app swap in an older UI copy (it then missed later fixes and the add-ons). The app now ignores an update note written before it started.
 - A change to this machine's `local/*.json` settings now restarts the app when installed (it used to reload only the window, so the main process kept the old settings, e.g. a session's launch flags).
