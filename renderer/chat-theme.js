@@ -278,7 +278,12 @@
     el.addEventListener('mousedown', () => { try { activeTerm = id; } catch { } });
     return R;
   }
-  function insert(R, s) { const a = R.ta.selectionStart ?? R.ta.value.length, b = R.ta.selectionEnd ?? a; R.ta.value = R.ta.value.slice(0, a) + s + R.ta.value.slice(b); R.ta.focus(); R.ta.selectionStart = R.ta.selectionEnd = a + s.length; R.grow(); }
+  // goes in as an edit, so ⌘Z takes it back (setting .value would wipe the box's whole undo history)
+  function insert(R, s) {
+    const ta = R.ta; ta.focus();
+    if (!document.execCommand('insertText', false, s)) ta.setRangeText(s, ta.selectionStart, ta.selectionEnd, 'end');
+    R.grow();
+  }
   // attachments wait as chips above the text until you send
   function addPaths(R, files) {
     attach(R, files.map(f => { let p = ''; try { p = window.api.pathForFile(f); } catch { } return p && { p, size: f.size }; }).filter(Boolean));

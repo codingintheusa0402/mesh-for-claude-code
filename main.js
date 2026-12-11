@@ -756,8 +756,9 @@ function buildMenu() {
       { role: 'services' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' },
       { label: `Restart ${app.name}`, accelerator: 'CmdOrCtrl+Alt+R', click: () => updater.restartNow() }, { role: 'quit' }] },
     { role: 'fileMenu' },
-    // Undo goes through the page: in a terminal it is Claude Code's own undo (Ctrl+_), elsewhere the normal text undo
-    { label: 'Edit', submenu: [{ label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: () => win && win.webContents.send('edit:undo') }, { role: 'redo' }, { type: 'separator' },
+    // Undo goes through the page: in a terminal it is Claude Code's own undo (Ctrl+_), elsewhere the normal text undo;
+    // a detached chat window has no terminal, so it gets the normal text undo directly
+    { label: 'Edit', submenu: [{ label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: (_m, w) => { if (w && w !== win && !w.isDestroyed()) w.webContents.undo(); else if (win) win.webContents.send('edit:undo'); } }, { role: 'redo' }, { type: 'separator' },
       { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'delete' }, { role: 'selectAll' }] },
     { label: 'View', submenu: [{ role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }, { type: 'separator' },
       { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }, { type: 'separator' },

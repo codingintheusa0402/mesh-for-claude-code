@@ -2,6 +2,10 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-11 — ⌘Z in the chat input
+- Pasting text or picking an emoji in a chat room no longer wipes the input's undo history: ⌘Z steps back through typing, pastes and deletions, ⌘⇧Z goes forward again.
+- ⌘Z now also works in detached chat windows (it went to the main window).
+
 ## 2026-12-11 — A garbled grading reply no longer fails a refresh
 - Session refresh has a small model write and grade the check questions. Now and then its reply was not valid JSON and the refresh was dropped, though the session's answers were never judged. It is now asked once more; if that reply is broken too, the refresh still fails and the old session stays. The pass mark is unchanged.
 
