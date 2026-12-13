@@ -373,7 +373,7 @@ window.api.cal.onChange(s => { calState = s; renderCal(); });
 window.api.cal.get().then(s => { if (s) { calState = s; renderCal(); } });
 setInterval(renderCal, 30e3);                                             // countdowns and "now" move on their own
 // Window menu → Show: each unticked item adds body.hide-<key> (style.css hides it)
-function applyHidden(h) { uiHid = h || {}; for (const k of ['models', 'cal', 'counts', 'versions', 'left', 'mem', 'viewSeg', 'simple', 'sched', 'vnc', 'phone', 'bell', 'side', 'panel', 'usage', 'swvac', 'swpill', 'swcd']) document.body.classList.toggle('hide-' + k, !!(h && h[k])); viz.hideUsage = !!(h && h.usage); viz.hideFx = h || {}; }
+function applyHidden(h) { uiHid = h || {}; for (const k of ['brand', 'credits', 'models', 'cal', 'counts', 'versions', 'left', 'mem', 'viewSeg', 'simple', 'sched', 'vnc', 'phone', 'bell', 'side', 'panel', 'usage', 'swvac', 'swpill', 'swcd']) document.body.classList.toggle('hide-' + k, !!(h && h[k])); viz.hideUsage = !!(h && h.usage); viz.hideFx = h || {}; }
 window.api.ui.hidden().then(applyHidden); window.api.ui.onHidden(applyHidden);
 if (window.api.onCinePlay) window.api.onCinePlay(o => viz.cinePlaySoon(o));   // View ▸ Play Screen Saver / Screen Saver Stories
 // the Mac's screen locks → Simple mode (nothing animating for a Screen Sharing client); back to the mesh on unlock — only if
@@ -431,14 +431,14 @@ function leftPills(u) {
   if (!u) return '';
   const when = t => { if (!t) return ''; const m = Math.max(0, Math.round((t - Date.now()) / 60000));
     return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
-  const pill = (label, leftPct, val, tip) => { const p = Math.max(0, Math.min(100, Math.round(leftPct)));
-    return `<span class="hpill mem left ${p <= 10 ? 'crit' : p <= 25 ? 'warn' : 'ok'}" title="${esc(tip)}">${esc(label)} <i>${esc(val)}</i><span class="membar"><span style="width:${p}%"></span></span></span>`; };
+  const pill = (label, leftPct, val, tip, cls = '') => { const p = Math.max(0, Math.min(100, Math.round(leftPct)));
+    return `<span class="hpill mem left${cls} ${p <= 10 ? 'crit' : p <= 25 ? 'warn' : 'ok'}" title="${esc(tip)}">${esc(label)} <i>${esc(val)}</i><span class="membar"><span style="width:${p}%"></span></span></span>`; };
   const L = u.limits || [], s = L.find(l => l.kind === 'session'), w = L.find(l => l.kind === 'weekly_all');
   const usd = n => '$' + (n >= 100 ? Math.round(n) : n.toFixed(2));
   return (s ? pill('Session', 100 - s.used, `${Math.round(100 - s.used)}% left`, `5-hour session: ${Math.round(s.used)}% used · resets in ${when(s.resetsAt)}`) : '')
     + (w ? pill('Week', 100 - w.used, `${Math.round(100 - w.used)}% left`, `Weekly limit (all models): ${Math.round(w.used)}% used · resets ${when(w.resetsAt)}`) : '')
     + (u.credits || []).map(c => pill(c.label, c.left / c.limit * 100, `${usd(c.left)}/${usd(c.limit)}`,
-      `${c.label}: ${usd(c.used)} used of ${usd(c.limit)}, ${usd(c.left)} left${c.resetsAt ? ' · resets ' + when(c.resetsAt) : ''}`)).join('');
+      `${c.label}: ${usd(c.used)} used of ${usd(c.limit)}, ${usd(c.left)} left${c.resetsAt ? ' · resets ' + when(c.resetsAt) : ''}`, ' credit')).join('');
 }
 function renderUsagePill() {
   const u = snap.usageSum, el = $('#usagePill'); if (!el) return;

@@ -582,7 +582,7 @@ button.cal-item.more { font: inherit; cursor: pointer; }
 body[data-size="mini"] #cal { display: none; }
 
 /* Window menu → Show (main.js UI_ITEMS): each unticked item hides its piece */
-body.hide-models #models, body.hide-cal #cal, body.hide-counts #health .cnt, body.hide-versions #health .ver, body.hide-mem #health .mem:not(.left), body.hide-left #health .left,
+body.hide-brand #top .brand, body.hide-credits #health .left.credit, body.hide-models #models, body.hide-cal #cal, body.hide-counts #health .cnt, body.hide-versions #health .ver, body.hide-mem #health .mem:not(.left), body.hide-left #health .left:not(.credit),
 body.hide-viewSeg #viewSeg, body.hide-simple #simpleBtn, body.hide-sched #schedBtn, body.hide-vnc #vncBtn, body.hide-phone #phoneBtn,
 body.hide-bell #bell, body.hide-side #side, body.hide-side #sideHandle, body.hide-panel #panel { display: none !important; }
 

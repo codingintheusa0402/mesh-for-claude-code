@@ -2,6 +2,11 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-13 — Header: hide any pill, up to 3 rows
+- Right-click (two-finger click) a header pill to hide it; it comes back from Window ▸ Show (or Show everything). Pills with their own right-click menu (memory, Screen Share) get the Hide row in that menu.
+- Window ▸ Show has two more switches: App name and logo, and Extra usage (now separate from Session / Week).
+- Drag the header's bottom edge down for up to 3 rows of pills (they wrap instead of scrolling sideways), up for one row; double-click the edge for one row. Remembered.
+
 ## 2026-12-13 — Refresh loads a cheat card, not the whole rulebook
 - A refreshed session used to re-read every rulebook file in full (40-530 KB, about 10k-130k tokens per refresh). It now reads a short cheat card (`CHEATCARD.md` next to the handoff, about 1.5k tokens): hard rules, current state, rulebook file paths. It opens a rulebook file only when a task touches a rule that isn't on the card.
 - The card's rules part is rebuilt automatically when a rulebook file changes; the state part is written from each handoff. No card (the small model failed) = the old full re-read.

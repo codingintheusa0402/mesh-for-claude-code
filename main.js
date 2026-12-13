@@ -706,8 +706,8 @@ ipcMain.handle('cal:open', (_e, u) => /^https:\/\/(calendar\.google\.com|www\.go
 // Window menu → "Show" toggles for the header items and the panels (saved per Mac in <userData>/ui.json)
 const UI_FILE = path.join(app.getPath('userData'), 'ui.json');
 const UI_ITEMS = [
-  ['models', 'Model usage chips'], ['cal', "Today's calendar"], ['counts', 'Session counts (working / idle / API errors)'],
-  ['versions', 'Version warning'], ['left', 'Usage left (session / week / credits)'], ['mem', 'Memory (this Mac / other Mac)'], ['viewSeg', 'Mesh / Split / Grid switch'],
+  ['brand', 'App name and logo'], ['models', 'Model usage chips'], ['cal', "Today's calendar"], ['counts', 'Session counts (working / idle / API errors)'],
+  ['versions', 'Version warning'], ['left', 'Usage left (session / week)'], ['credits', 'Extra usage'], ['mem', 'Memory (this Mac / other Mac)'], ['viewSeg', 'Mesh / Split / Grid switch'],
   ['simple', 'Simple mode button'], ['sched', 'Schedules button'], ['vnc', 'Screen Share button'], ['phone', 'iPhone button'],
   ['bell', 'Notifications bell'], ['swvac', 'Switch: vacation pill'], ['swpill', 'Switch: ON/OFF button'], ['swcd', 'Switch: next-check countdown'], null, ['side', 'Sessions sidebar'], ['panel', 'Session details panel'], ['usage', 'Usage card under the star'],
 ];
