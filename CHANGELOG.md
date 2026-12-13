@@ -2,6 +2,11 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-13 — Refresh loads a cheat card, not the whole rulebook
+- A refreshed session used to re-read every rulebook file in full (40-530 KB, about 10k-130k tokens per refresh). It now reads a short cheat card (`CHEATCARD.md` next to the handoff, about 1.5k tokens): hard rules, current state, rulebook file paths. It opens a rulebook file only when a task touches a rule that isn't on the card.
+- The card's rules part is rebuilt automatically when a rulebook file changes; the state part is written from each handoff. No card (the small model failed) = the old full re-read.
+- The verification asks about a hard rule from the card instead of the rulebook headings.
+
 ## 2026-12-13 — Hangar in the chat theme; Artifacts sign-in
 - The chat theme's side rail has a Skills & Connectors button. It opens the hangar, which in the chat theme looks like a messenger settings window: the categories as a list on the left, the items as a 4-column grid of cards, the chosen item's card with its buttons underneath. Same items and actions as before.
 - Artifacts panel: "Continue with Google" / "Continue with Apple" now open the sign-in as a small window inside the app (in the panel's own saved session) instead of in the browser, where it could never finish ("Google didn't open").
