@@ -87,7 +87,21 @@ if (!process.env.MESH_QA_NO_OPERATORS) app.whenReady().then(() => setTimeout(() 
 // the Artifacts panel's webview: a claude.ai link that opens a new window stays in the panel, anything else goes to the browser
 app.on('web-contents-created', (_e, wc) => {
   if (wc.getType() !== 'webview') return;
-  wc.setWindowOpenHandler(({ url }) => { if (/^https:\/\/claude\.ai\//.test(url)) wc.loadURL(url); else if (/^https?:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  // sign-in popups (Continue with Google / Apple) must stay in the panel's own session as a real popup: claude.ai waits for
+  // the popup to report back to it, which a browser tab never can ("Google didn't open"). Sandboxed, no preload, same
+  // plain Chrome user agent as the panel; it closes itself when the sign-in is done.
+  const SIGNIN = /^https:\/\/(accounts\.google\.com|appleid\.apple\.com|claude\.ai\/(login|magic-link|api\/auth))(\/|\?|$)/;
+  wc.setWindowOpenHandler(({ url }) => {
+    if (SIGNIN.test(url)) return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 680, title: 'Sign in', autoHideMenuBar: true,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: undefined } } };
+    if (/^https:\/\/claude\.ai\//.test(url)) wc.loadURL(url); else if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  wc.on('did-create-window', child => {
+    try { child.webContents.setUserAgent(wc.getUserAgent()); } catch { }
+    // inside the popup, links stay in it for the sign-in hosts; anything else goes to the browser
+    child.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url) && !SIGNIN.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  });
 });
 const ptys = new Map();          // id -> { proc, title, kind, cwd }
 let win = null;

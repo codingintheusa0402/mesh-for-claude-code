@@ -2,6 +2,10 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-13 — Hangar in the chat theme; Artifacts sign-in
+- The chat theme's side rail has a Skills & Connectors button. It opens the hangar, which in the chat theme looks like a messenger settings window: the categories as a list on the left, the items as rows, the chosen item's card with its buttons underneath. Same items and actions as before.
+- Artifacts panel: "Continue with Google" / "Continue with Apple" now open the sign-in as a small window inside the app (in the panel's own saved session) instead of in the browser, where it could never finish ("Google didn't open").
+
 ## 2026-12-11 — ⌘Z in the chat input
 - Pasting text or picking an emoji in a chat room no longer wipes the input's undo history: ⌘Z steps back through typing, pastes and deletions, ⌘⇧Z goes forward again.
 - ⌘Z now also works in detached chat windows (it went to the main window).

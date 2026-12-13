@@ -58,6 +58,7 @@
     people: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c0-3.6 2.9-5.8 6.5-5.8s6.5 2.2 6.5 5.8"/><path d="M15.5 5.3a3.4 3.4 0 0 1 0 6.4M18 14.2c2.2.6 3.5 2.5 3.5 5.3"/></svg>',
     usage: '<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
     artifacts: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
+    hangar: '<svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><path d="M17 13.5v7M13.5 17h7"/></svg>',
     codemap: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.6"/><circle cx="5" cy="6" r="1.8"/><circle cx="19" cy="5.5" r="1.8"/><circle cx="18.5" cy="18.5" r="1.8"/><circle cx="5.5" cy="18" r="1.8"/><path d="M10 10.4L6.4 7.2M13.9 10.3l3.7-3.4M14 13.8l3.2 3.3M10.1 13.9l-3.3 2.9"/></svg>',
     more: '<svg viewBox="0 0 24 24" class="fill"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg>',
     moon: '<svg viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></svg>',
@@ -632,7 +633,7 @@
   function railHtml() {
     const dk = isDark(), b = (a, ic, title, cls = '') => `<span class="ct-ri${cls}" data-r="${a}" title="${esc(title)}">${ic}</span>`;
     return b('chats', SVG.chats, 'Chats', ' on')
-      + (DETACHED ? '' : b('new', SVG.plus, 'New session (⌘T)') + b('usage', SVG.usage, 'Token usage') + b('codemap', SVG.codemap, 'Code map') + b('artifacts', SVG.artifacts, 'Artifacts: your claude.ai artifacts, in a panel here') + railExtra.map(x => b('x:' + x.id, x.svg || SVG.more, x.title || x.id)).join(''))
+      + (DETACHED ? '' : b('new', SVG.plus, 'New session (⌘T)') + b('usage', SVG.usage, 'Token usage') + b('codemap', SVG.codemap, 'Code map') + b('hangar', SVG.hangar, 'Skills, plugins and connectors (the hangar)') + b('artifacts', SVG.artifacts, 'Artifacts: your claude.ai artifacts, in a panel here') + railExtra.map(x => b('x:' + x.id, x.svg || SVG.more, x.title || x.id)).join(''))
       + '<span class="ct-rsp"></span>'
       + (DETACHED ? b('dock', SVG.dock, 'Back into the main window') : b('pop', SVG.pop, 'Open the chat list in its own window (or drag the Sessions tab out of the window)'))
       + b('mode', dk ? SVG.sun : SVG.moon, dk ? 'Light' : 'Dark')
@@ -653,6 +654,7 @@
         else if (a === 'usage') { try { openUsage(); } catch { } }
         else if (a === 'codemap') { try { window.api.codemap.hub(); } catch { } }
         else if (a.startsWith('x:')) { const x = railExtra.find(y => 'x:' + y.id === a); if (x) try { x.click(); } catch { } }
+        else if (a === 'hangar') { if (window.openHangar) window.openHangar(); }
         else if (a === 'artifacts') { if (window.openArtifacts) window.openArtifacts(); else window.open('https://claude.ai/code/artifacts', '_blank'); }   // the Artifacts panel (artifacts-panel.js)
         else if (a === 'pop') popSessions(null);
         else if (a === 'dock') window.api.chatWin.dock();

@@ -341,6 +341,7 @@
   }
   function close() { if (el) { el.style.display = 'none'; el.style.opacity = ''; el.style.pointerEvents = ''; } }
   viz.onEndClick = () => open();
+  window.openHangar = open;                                                   // the chat theme's rail button (chat-theme.js)
 
   // implant: the session comes up at once; the probe carries the item from the Endurance; on arrival the command is typed
   function implant(sid, cap) {
