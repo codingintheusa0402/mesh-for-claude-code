@@ -16,7 +16,7 @@
     body.top-tall:not([data-size="compact"]):not([data-size="mini"]) #topScroll > *, body.top-tall #top > * { min-height: 34px; }
     /* the pill groups step aside so every pill wraps in one flow (their order and drag-to-reorder are unchanged) */
     body.top-tall:not([data-size="compact"]):not([data-size="mini"]) #pillRow, body.top-tall:not([data-size="compact"]):not([data-size="mini"]) #health,
-    body.top-tall:not([data-size="compact"]):not([data-size="mini"]) #swBar, body.top-tall:not([data-size="compact"]):not([data-size="mini"]) #models { display: contents !important; }
+    body.top-tall:not([data-size="compact"]):not([data-size="mini"]) #swBar, body.top-tall:not(.hide-models):not([data-size="compact"]):not([data-size="mini"]) #models { display: contents !important; }
     body.top-tall:not([data-size="compact"]):not([data-size="mini"]) #topScroll > .spacer { display: none; }`;
   document.head.appendChild(st);
   const grip = document.createElement('div'); grip.id = 'topGrip'; grip.title = 'Drag down for more header rows (up to 3), up for one; double-click for one row'; top.appendChild(grip);

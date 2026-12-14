@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-14 — Fix: hiding the model usage chips
+- "Hide Model usage chips" (right-click or Window ▸ Show) now works when the header has 2 or 3 rows; before, the multi-row layout kept them on screen.
+
 ## 2026-12-13 — Header: hide any pill, up to 3 rows
 - Right-click (two-finger click) a header pill to hide it; it comes back from Window ▸ Show (or Show everything). Pills with their own right-click menu (memory, Screen Share) get the Hide row in that menu.
 - Window ▸ Show has two more switches: App name and logo, and Extra usage (now separate from Session / Week).
