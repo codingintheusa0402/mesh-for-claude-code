@@ -33,7 +33,7 @@ const LINEAGE = require('./lineage');
 const HOME = os.homedir();
 // a team's own settings (gitignored): paths, per-session defaults, extra handoff/verification rules for named projects
 let LOCAL = {}; try { LOCAL = JSON.parse(fs.readFileSync(path.join(__dirname, 'local', 'session-refresh.json'), 'utf8')); } catch { }
-const tilde = p => String(p).replace(/^~(?=\/)/, HOME);
+const tilde = p => String(p).replace(/^~(?=\/|$)/, HOME);
 const LOG = tilde(process.env.MESH_REFRESH_LOG || LOCAL.log || '~/.mesh/session-refresh.log');     // env overrides: QA instances
 const ARCHIVE = tilde(LOCAL.archive || '~/.mesh/session-archive');
 const FALLBACK = tilde(process.env.MESH_HANDOFFS || LOCAL.handoffs || '~/.mesh/handoffs');

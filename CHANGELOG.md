@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-16 — Fix: `~` as a session's start folder
+- The refresh setting `cwd` accepts a bare `~` for the home folder; before, it was ignored without a message.
+
 ## 2026-12-16 — Fix: failed session refresh retried every few minutes
 - A refresh triggered by context size now waits the usual 30 minutes before trying again. Before, each growth of the context counted as a new reason, so a failing session was retried every 4–7 minutes and used tokens each time.
 
