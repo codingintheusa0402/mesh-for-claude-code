@@ -837,7 +837,8 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
         if (lr && lr.to === s.sid && lr.startCtx && s.ctx && s.ctx - lr.startCtx < 15e3) { (cfg.idleSkip || (cfg.idleSkip = {}))[s.name] = today; save(); log(`SKIP  ${s.name}: context grew only ${Math.round((s.ctx - lr.startCtx) / 1e3)}K since its last refresh, nightly refresh skipped today`); continue; }
         if (lu != null && !(lu > since)) { (cfg.idleSkip || (cfg.idleSkip = {}))[s.name] = today; save(); log(`SKIP  ${s.name}: no work since ${new Date(since).toLocaleString('sv-SE').slice(0, 16)}, nightly refresh skipped today`); continue; }
       }
-      const k = s.name + '|' + (/^requested: /.test(why) ? 'request' : why), tried = cfg.tried[k] || 0;
+      // the key leaves out the changing context size, or every growth looks like a new reason and retries at once
+      const k = s.name + '|' + (/^requested: /.test(why) ? 'request' : /^context /.test(why) ? 'context' : why), tried = cfg.tried[k] || 0;
       if (now - tried < RETRY) continue;                                    // a blocked session is tried again every 30 minutes
       cfg.tried[k] = now; save();
       const r = await refresh(s, why, { force: /^context /.test(why) }); if (r.ok) return;   // only the context trigger refreshes despite running jobs

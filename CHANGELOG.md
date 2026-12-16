@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-16 — Fix: failed session refresh retried every few minutes
+- A refresh triggered by context size now waits the usual 30 minutes before trying again. Before, each growth of the context counted as a new reason, so a failing session was retried every 4–7 minutes and used tokens each time.
+
 ## 2026-12-16 — Add-ons can open a session
 - `window.openSessionByName(name)` brings a session to the front, the same as clicking it in the list (for add-on pills and panels).
 
