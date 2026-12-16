@@ -621,6 +621,14 @@ function select(sid) {
   requestAnimationFrame(() => viz.resize());
 }
 
+// for add-ons and pills: bring a session to the front by its name (same as clicking it in the list)
+window.openSessionByName = name => {
+  const s = snap.sessions.find(x => x.name === name); if (!s) return false;
+  select(s.sid);
+  if (termOf(s) && terms.has(termOf(s))) { if (document.body.dataset.view === 'mesh') setView('split'); activate(termOf(s)); }
+  return true;
+};
+
 // a session running somewhere Mesh can't reach (a Terminal tab that's gone, an orphaned tmux server): move it into an
 // in-app terminal — it's stopped and resumed with --resume, so its conversation carries on
 function adoptSession(s) {

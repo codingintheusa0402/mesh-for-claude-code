@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-16 — Add-ons can open a session
+- `window.openSessionByName(name)` brings a session to the front, the same as clicking it in the list (for add-on pills and panels).
+
 ## 2026-12-14 — Fix: hiding the model usage chips
 - "Hide Model usage chips" (right-click or Window ▸ Show) now works when the header has 2 or 3 rows; before, the multi-row layout kept them on screen.
 
