@@ -801,6 +801,33 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     return true;
   }
   let recovered = false;
+  // Compact fallback (optional, local config "compactFallback": { enabled, minGapMin, skip: [name regexes], keep }). A session over
+  // its context cap whose refresh is blocked for a reason other than "it is working right now" (background shell or tasks, child
+  // jobs, idle sub-agents, working hours, excluded from refresh) and that has itself been idle for 10 minutes with an empty input
+  // box gets one /compact <keep text> through the same send path as the refresh, at most once per minGapMin. A session whose
+  // refresh is possible is left to the refresh. Off when the setting is absent.
+  const KEEP_DEFAULT = 'Keep only: open tasks and what each waits for, decisions from this conversation that are in no file, running jobs and their ids, and the file paths you work with. Rules and state that are already in files are named by path.';
+  async function compactFallback(s, now = Date.now()) {
+    const cf = LOCAL_NOW().compactFallback; if (!cf || !cf.enabled || !cfg.enabled || running) return null;
+    if (!s.pane || s.kind === 'hermes' || !s.ctx || s.health !== 'idle' || s.status === 'busy') return null;
+    if ((cf.skip || []).some(p => { try { return new RegExp(p, 'i').test(s.name); } catch { return false; } })) return null;
+    const capFor = (LOCAL_NOW().ctxCapFor || {})[s.name] || cfg.ctxCapFor[s.name];
+    const lim = Math.min(capFor || cfg.ctxCap, s.ctxMax ? 0.6 * s.ctxMax : Infinity), loopLim = Math.min(lim, capFor || cfg.loopCap);
+    const cap = s.ctx > lim ? lim : (s.ctx > loopLim && loopInfo(s)) ? loopLim : 0; if (!cap) return null;
+    const lu = s.lastUseAt || (s.sinceUse != null ? now - s.sinceUse * 1000 : 0); if (!lu || now - lu < 10 * 60e3) return null;
+    const gap = Math.max(1, +cf.minGapMin || 180) * 60e3; if (now - ((cfg.compactAt || {})[s.name] || 0) < gap) return null;
+    let why = null;
+    if (modeOf(s.name) === 'exclude') why = 'excluded from refresh';
+    else { const busy = busyOf(s.name, now); if (busy && !(busy.valve && s.ctxMax && s.ctx >= 0.9 * s.ctxMax)) why = 'inside its working hours until ' + busy.until; else why = blocker(s, false, true); }
+    if (!why) return null;                                                    // the refresh can run: it wins
+    if (/middle of a turn|waiting for your input|typing in Mesh|input box is on sub-agent|loop ticks within/.test(why)) return null;   // working now, or the box is not the main conversation's
+    if (draftText(s)) return null;                                            // never over unsent text
+    (cfg.compactAt || (cfg.compactAt = {}))[s.name] = now; save();
+    log(`COMPACT ${s.name}: ${Math.round(s.ctx / 1e3)}K over the ${Math.round(cap / 1e3)}K cap, refresh blocked (${why})`);
+    const r = await ctx.sendToSession(s.sid, '/compact ' + String(cf.keep || KEEP_DEFAULT).replace(/\s+/g, ' ').trim());
+    if (r && r.ok === false) { delete cfg.compactAt[s.name]; save(); log(`WARN  ${s.name}: compact not sent (${r.err || 'send failed'})`); return null; }
+    return why;
+  }
   async function tick() {
     if (!recovered) { const r = await recover(); if (r === false) return; recovered = true; }
     const now = Date.now(), today = dayKey();
@@ -848,6 +875,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
       cfg.tried[k] = now; save();
       const r = await refresh(s, why, { force: /^context /.test(why) }); if (r.ok) return;   // only the context trigger refreshes despite running jobs
     }
+    for (const s of local()) if (named(s)) { try { if (await compactFallback(s, now)) break; } catch (e) { log(`WARN  ${s.name}: compact fallback failed: ${e.message}`); } }   // one per tick
     // idle park: nobody used it for idleHours, nothing of it runs, no loop, no sub-sessions; Claude sessions only
     for (const s of list) {
       if (!idleFor(s, now) || s.parent || s.kind === 'hermes' || matchAny(cfg.noPark, s.name)) continue;
@@ -922,7 +950,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     unpark, models: () => ({ ...cfg.model }), parked: () => ({ ...cfg.parked }),
     lastFor: name => cfg.last[name] || null,
     running: () => running,
-    _test: { cheatCard, rulebookOf, jobsOf, blocker, dueNightly, draftText, clearDraft, restoreDraft, adopt, recover, canonical, migrateHandoffs, overUse, idleFor, engineOf },
+    _test: { compactFallback, cheatCard, rulebookOf, jobsOf, blocker, dueNightly, draftText, clearDraft, restoreDraft, adopt, recover, canonical, migrateHandoffs, overUse, idleFor, engineOf },
   };
 }
 module.exports = { createRefresh, TEMPLATE, paths: { handoffs: FALLBACK, log: LOG } };

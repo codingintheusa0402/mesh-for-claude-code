@@ -5,6 +5,9 @@ Newest first. Older changes are in the git log.
 ## 2026-12-22 — Fixed session name per tmux window
 - Optional `windowNames` in `mesh.local.json`: `{ "<tmux session>:<window>": "<session name>" }`. A session in a mapped window is always shown under that name, whatever title the conversation got. Use it for a session that a script starts and clears before each job: its title changed after every clear, so its refresh mode, model, working hours and launch flags stopped applying, and the nightly refresh treated each new title as another session.
 
+## 2026-12-22 — Compact fallback for sessions that cannot be refreshed
+- Optional `compactFallback` in `local/session-refresh.json` (`enabled`, `minGapMin` default 180, `skip` name regexes, `keep` text). A session over its context cap whose refresh is blocked by a background shell or task, child jobs, idle sub-agents, working hours or exclusion, and that has been idle 10 minutes with an empty input box, gets one `/compact <keep text>` (never over unsent text, never while it works). A session that can be refreshed is refreshed instead. Logged as `COMPACT <name>: …`. Off when absent.
+
 ## 2026-12-22 — Smaller cheat card at refresh
 - Optional `globalRules` in `local/session-refresh.json`: the path of the rule file every session already loads. The cheat card then leaves those rules out, carries one line saying they apply, and lists only the session's own rules (at most 1800 characters instead of 2600). Without the setting nothing changes. The cached rules part is rebuilt when that file changes.
 - Handoff template section 2: rules already filed in a rule file are named by path and id, not copied.
