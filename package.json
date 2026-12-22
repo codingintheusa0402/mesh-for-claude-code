@@ -63,6 +63,7 @@
       "display.js",
       "switches.js",
       "pane-agents.js",
+      "window-names.js",
       "model-fallback.js",
       "mesh.local.json",
       "local/**",

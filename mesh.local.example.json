@@ -17,6 +17,7 @@
       "operator": true
     }
   ],
+  "windowNames": { "main:my-monitor": "My Monitor" },
   "usageFlagsFile": "~/path/to/model_flags.json",
   "chatThemeName": "Chat",
   "sunSession": ""

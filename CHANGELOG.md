@@ -2,6 +2,13 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-22 — Fixed session name per tmux window
+- Optional `windowNames` in `mesh.local.json`: `{ "<tmux session>:<window>": "<session name>" }`. A session in a mapped window is always shown under that name, whatever title the conversation got. Use it for a session that a script starts and clears before each job: its title changed after every clear, so its refresh mode, model, working hours and launch flags stopped applying, and the nightly refresh treated each new title as another session.
+
+## 2026-12-22 — Smaller cheat card at refresh
+- Optional `globalRules` in `local/session-refresh.json`: the path of the rule file every session already loads. The cheat card then leaves those rules out, carries one line saying they apply, and lists only the session's own rules (at most 1800 characters instead of 2600). Without the setting nothing changes. The cached rules part is rebuilt when that file changes.
+- Handoff template section 2: rules already filed in a rule file are named by path and id, not copied.
+
 ## 2026-12-22 — Crew: teammates on other models
 - New `crew/crew.py`: ask Codex (gpt), Antigravity (gemini) or another Claude from a session; per-session resumed conversations, parallel `panel`, read-only by default, one writer per folder, `crewBlocked` folder guard, state in `~/.mesh/crew/<sid>/`. Includes `crew/SKILL.md` and tests. See README.
 - Crew in the session views (read-only, `crew-view.js`): one chip per teammate (name, model, spinner while working, error state) under the room header on the Mac and in the phone room; their asks and replies as labelled cards in the chat, in time order, markdown through the safe renderer, long replies fold with "Show more"; typing `@` at the start of the message box offers gpt, gemini, claude, all (inserts text only). Reads `~/.mesh/crew/<sid>/state.json` and the tail of `log.jsonl`, stat-cached, no timer, nothing for sessions without a crew folder; sid is validated.

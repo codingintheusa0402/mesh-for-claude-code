@@ -65,6 +65,7 @@ ipcMain.on('theme:state', (e, v) => setThemeMode(v, e.sender));
 const collector = new Collector();
 // Hermes Agent sessions (hermes-sessions.js): they live in tmux panes like Claude's and show up as full sessions
 const hermes = require('./hermes-sessions')({ userData: app.getPath('userData') });
+const windowNames = require('./window-names');   // fixed session name per tmux window (mesh.local.json windowNames)
 const paneAgents = require('./pane-agents')();   // script loops in tmux windows, view only (pane-agents.js)
 // an agent with "operator": true is commanded through a Hermes chat of the same name in its folder: while that chat runs,
 // it is the agent's one row (the view-only row hides)
@@ -1728,6 +1729,7 @@ async function loop() {
       for (const s of snap.sessions) {
         const p = !s.owner && s.tty && byTty.get(s.tty); if (!p) continue;
         s.pane = p.id;
+        windowNames.apply(s, p);   // a mapped tmux window keeps its fixed name whatever title Claude gave the conversation
         snap.ptys.push({ id: p.id, pid: p.pid, title: s.name, kind: 'tmux', cwd: s.cwd });
       }
       // panes we started that have no session yet (a new Claude still at its "trust this folder?" question has none):
