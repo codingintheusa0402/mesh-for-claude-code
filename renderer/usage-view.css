@@ -43,3 +43,17 @@
 .uview .u-sub .u-name { padding-left: 14px; opacity: .8; }
 .uview .u-gens { font-style: normal; font-size: 11px; opacity: .6; margin-left: 4px; }
 .uview #uModel { margin-left: 6px; }
+
+/* tokens by model per session: stacked family bar, Routing chip, Flagged filter, model table */
+.u-fbar { display: flex; height: 14px; gap: 1px; overflow: hidden; border-radius: 0 4px 4px 0; } .u-fbar span { display: block; min-width: 2px; height: 14px; }
+.u-chip { font-style: normal; font-size: 10px; font-weight: 600; letter-spacing: .02em; padding: 1px 6px; margin-left: 4px; border-radius: 999px; color: var(--amber, #c98500); border: 1px solid currentColor; vertical-align: 1px; }
+.u-fbtn { border: 1px solid var(--line2); background: none; box-shadow: none; color: var(--dim); border-radius: 999px; padding: 3px 12px; font-size: 12px; margin-left: auto; margin-right: 6px; }
+.u-fbtn.on { color: var(--text); background: var(--panel); border-color: var(--amber, #c98500); }
+.u-flag { margin: 8px 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--amber, #c98500); font-size: 12.5px; overflow-wrap: anywhere; } .u-flag > b { display: block; margin-bottom: 2px; }
+.u-fk { font-weight: 600; font-size: 11px; letter-spacing: .02em; }
+.u-mt { display: grid; gap: 0; } .u-mtr { display: grid; grid-template-columns: minmax(0, 1fr) 60px 44px 84px; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px solid var(--line); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.u-mtn { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .u-mtn i { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+.u-mtv, .u-mts, .u-mtc { text-align: right; white-space: nowrap; } .u-mts, .u-mtc { color: var(--dim); }
+@media (max-width: 560px) { .u-mtr { grid-template-columns: minmax(0, 1fr) 52px 38px 66px; gap: 6px; font-size: 12px; } .u-fbtn { padding: 3px 9px; margin-right: 4px; } }
+.u-name:has(.u-nt) { display: flex; align-items: center; min-width: 0; gap: 4px; } .u-nt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .u-name:has(.u-nt) > em, .u-name:has(.u-nt) > .u-chip { flex: none; margin-left: 0; }
+@media (max-width: 560px) { .u-name:has(.u-chip) > .u-gens { display: none; } .u-chip { font-size: 9px; padding: 0 4px; } .u-row { grid-template-columns: minmax(0, 132px) minmax(0, 1fr) 60px; } }

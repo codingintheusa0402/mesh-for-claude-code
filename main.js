@@ -284,6 +284,12 @@ ipcMain.handle('pty:spawn', async (_e, opts) => {
         const xa = String(la[nm] || '').trim();
         if (xa && /^[\w\s.:/~=,@+-]+$/.test(xa) && !flags.includes(xa)) flags += ' ' + xa;
       } catch { }
+      // optional local hook (local/session-rules.js): extra launch flags for this session; absent or failing = no change
+      if (!ollamaModel) try {
+        const nm2 = (/(?:^|\s)(?:-n|--name|--remote-control)\s+'([^']+)'/.exec(flags) || [])[1] || opts.name || opts.title;
+        const hx = String(require('./local/session-rules.js').launchArgs({ name: nm2, cwd }) || '').trim();
+        if (hx && /^(--[\w-]+( '[^']*'| [\w.:/~=,@+-]+)?\s*)+$/.test(hx) && !flags.includes(hx)) flags += ' ' + hx;
+      } catch { }
     }
     // exec so the claude pid == pty pid; -i loads the user's PATH (~/.local/bin) like Terminal does
     args = IS_WIN ? ['-NoLogo', '-Command', `& '${(winClaudeBin() || 'claude').replace(/'/g, "''")}' ${flags}`]   // PowerShell: run claude, the tab closes with it
@@ -1830,6 +1836,7 @@ app.whenReady().then(async () => {
     if (fsGuard.stuck().length) notifyFsStuck({ state: 'stuck', stuck: fsGuard.stuck() });
   }
   initRefresh(); initFallback();
+  try { require('./local/routing-nudge.js').start({ getSnap: () => lastSnap }); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') console.warn('[routing nudge]', e.message); }   // optional local add-on
   createWindow();
   initPhone();
   loop();

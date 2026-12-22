@@ -262,13 +262,13 @@ function openUsage({ file, home, machine, projects = path.join(home, '.claude', 
     const m = new Map(); let total = 0;
     for (const r of R) { const t = r.hour * HOUR; if (t < a - HOUR + 1 || t >= b) continue; total += r.tok; const k = keyOf(r);
       const e = m.get(k) || m.set(k, { key: k, name: nameOf(r), runs: isRuns(r), color: r.color || '', family: family(r.model), project: r.project || 'Home', tok: 0, byFam: {}, sids: new Map(), gens: new Map(), models: {} }).get(k);
-      e.tok += r.tok; e.byFam[family(r.model)] = (e.byFam[family(r.model)] || 0) + r.tok; e.sids.set(r.sid, r.machine); e.models[r.model] = (e.models[r.model] || 0) + r.tok;
+      e.tok += r.tok; const bf = e.byFam[family(r.model)] || (e.byFam[family(r.model)] = { tok: 0, calls: 0 }); bf.tok += r.tok; bf.calls += r.turns || 0; e.sids.set(r.sid, r.machine); e.models[r.model] = (e.models[r.model] || 0) + r.tok;
       if (r.color && !e.color) e.color = r.color;
       if (!e.runs) { const g = e.gens.get(r.sid) || e.gens.set(r.sid, { sid: r.sid, machine: r.machine, name: r.name || '', gen: r.gen ?? null, why: r.why || '', tok: 0, calls: 0, from: t, to: t }).get(r.sid);
         g.tok += r.tok; g.calls += r.turns || 0; g.from = Math.min(g.from, t); g.to = Math.max(g.to, t + HOUR); } }
     const all = [...m.values()].sort((x, y) => y.tok - x.tok);
     for (const e of all) {
-      e.family = Object.entries(e.byFam).sort((x, y) => y[1] - x[1])[0][0]; e.sids = [...e.sids].slice(0, 200).map(([sid, machine]) => ({ sid, machine })); delete e.byFam;
+      e.family = Object.entries(e.byFam).sort((x, y) => y[1].tok - x[1].tok)[0][0]; e.sids = [...e.sids].slice(0, 200).map(([sid, machine]) => ({ sid, machine }));   // byFam stays: { family: { tok, calls } } for the model bar and table
       e.model = Object.entries(e.models).sort((x, y) => y[1] - x[1])[0][0]; delete e.models;
       e.gens = [...e.gens.values()].sort((a, b) => a.from - b.from); e.gens.forEach((g, i) => { if (g.gen == null) g.gen = i + 1; });
     }

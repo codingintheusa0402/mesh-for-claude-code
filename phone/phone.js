@@ -884,7 +884,7 @@ function renderDrawer() {
   const html = `<div class="dHead">${esc(APP_NAME)}</div>
     <button class="dRow${view === 'grid' ? ' on' : ''}" data-go="grid"><span class="ic">▦</span>Grid</button>
     <button class="dRow" data-go="history"><span class="ic">↺</span>All sessions</button>
-    <button class="dRow" data-theme-next><span class="ic">◐</span><span class="cn">Theme</span><span class="dVal">${esc(themeLabel(themePref))}</span></button>${ADDON_ROWS.map((r, i) => `<button class="dRow" data-addon="${i}"><span class="ic">${esc(r.icon || '•')}</span><span class="cn">${esc(r.label)}</span></button>`).join('')}
+    <button class="dRow" data-theme-next><span class="ic">◐</span><span class="cn">Theme</span><span class="dVal">${esc(themeLabel(themePref))}</span></button>${ADDON_ROWS.map((r, i) => `<button class="dRow" data-addon="${i}"><span class="ic">${r.svg || esc(r.icon || '•')}</span><span class="cn">${esc(r.label)}</span></button>`).join('')}
     <div class="dSec">Sessions</div>
     <div class="dList">${S.map(x => `<button class="dItem${view === 'split' && x.sid === splitSid ? ' on' : ''}" data-sid="${x.sid}">${AV(x, 'pav dav')}<span class="dT"><span class="cn">${esc(x.name)}${SUNTAG(x)}</span><span class="dPrev">${esc(preview(x))}</span></span>${st(x)}</button>`).join('')
       || `<div class="meta" style="padding:10px 14px">${snap.ready ? 'No sessions running.' : 'Connecting…'}</div>`}</div>`;
@@ -998,7 +998,7 @@ function openLive(sid) {
 function closeLive() { liveSid = null; const b = document.getElementById('liveSheet'); if (b) b.classList.remove('on'); if (liveCtl) liveCtl.stop(); }
 
 // ---------- add-ons for this machine (2026-12-02): local/phone/*.js and *.css (gitignored) load after the page. An add-on
-// adds a row to the ☰ menu with meshPhone.addRow({ icon, label, open }) and draws in a sheet; its data comes from
+// adds a row to the ☰ menu with meshPhone.addRow({ icon | svg, label, open }) and draws in a sheet; its data comes from
 // meshPhone.local('<channel>') (local/main.js phone handlers). Nothing loads when the folder is absent.
 window.meshPhone = {
   addRow: r => { ADDON_ROWS.push(r); const d = $('#drawer'); d._html = null; renderDrawer(); },

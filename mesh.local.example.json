@@ -17,6 +17,7 @@
       "operator": true
     }
   ],
+  "usageFlagsFile": "~/path/to/model_flags.json",
   "chatThemeName": "Chat",
   "sunSession": ""
 }

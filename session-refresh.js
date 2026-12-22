@@ -182,6 +182,8 @@ function createRefresh(ctx) {
   // launchArgs[name] (2026-11-25): extra claude flags for one session on every refresh/unpark, e.g. "--strict-mcp-config --mcp-config ~/x.json"
   // (no MCP servers, claude.ai connectors included). Only plain flags and paths: anything with quotes or shell characters is ignored.
   const xargs = name => { const a = String({ ...(cfg.launchArgs || {}), ...(LOCAL_NOW().launchArgs || {}) }[name] || '').trim(); return a && /^[\w\s.:/~=,@+-]+$/.test(a) ? ' ' + a : ''; };
+  // optional local hook (local/session-rules.js): extra launch flags for a session; absent or failing = ''
+  const hookArgs = name => { try { const h = String(require('./local/session-rules.js').launchArgs({ name }) || '').trim(); return h && /^(--[\w-]+( '[^']*'| [\w.:/~=,@+-]+)?\s*)+$/.test(h) ? ' ' + h : ''; } catch { return ''; } };
   const MACHINE = os.hostname().split('.')[0];
   let linIdx = new Map(), linAt = 0;
   const lineageOf = sid => { if (Date.now() - linAt > 60e3) { linIdx = LINEAGE.index(FALLBACK); linAt = Date.now(); } return linIdx.get(sid) || null; };
@@ -594,7 +596,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
         newSid = crypto.randomUUID();
         const base = `--dangerously-skip-permissions --session-id ${newSid} -n ${q1(name)}`;
         const cmd = eng.ollama ? `exec ollama launch claude --model ${eng.ollama} -- ${base}`
-          : `exec claude ${base} --remote-control ${q1(name)}${eng.model ? ' --model ' + eng.model : ''}${xargs(name)}`;
+          : `exec claude ${base} --remote-control ${q1(name)}${eng.model ? ' --model ' + eng.model : ''}${xargs(name)}${hookArgs(name)}`;
         const p = await ctx.panes.spawnPane({ session: tmuxSess, cwd: newCwd, title: oldWin, shell: ctx.loginShell(), args: ['-l', '-i', '-c', cmd], env: { COLORTERM: 'truecolor', TERM_PROGRAM: 'ClaudeMesh' } });
         if (!p) return fail('tmux could not open a pane');
         newPane = p.id;
@@ -867,7 +869,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     if (local().some(x => x.name === name)) { delete cfg.parked[name]; save(); return { ok: false, err: 'a session with this name is already running' }; }
     const newSid = crypto.randomUUID(), model = cfg.model[name] || p.model;
     const base = `--dangerously-skip-permissions --session-id ${newSid} -n ${q1(name)}`;
-    const cmd = p.ollama ? `exec ollama launch claude --model ${p.ollama} -- ${base}` : `exec claude ${base} --remote-control ${q1(name)}${model ? ' --model ' + model : ''}${xargs(name)}`;
+    const cmd = p.ollama ? `exec ollama launch claude --model ${p.ollama} -- ${base}` : `exec claude ${base} --remote-control ${q1(name)}${model ? ' --model ' + model : ''}${xargs(name)}${hookArgs(name)}`;
     const pane = await ctx.panes.spawnPane({ session: p.session || 'mesh', cwd: p.cwd || HOME, title: p.title || name, shell: ctx.loginShell(), args: ['-l', '-i', '-c', cmd], env: { COLORTERM: 'truecolor', TERM_PROGRAM: 'ClaudeMesh' } });
     if (!pane) return { ok: false, err: 'tmux could not open a pane' };
     let ns = null; for (let i = 0; i < 45; i++) { await sleep(2000); ns = live(newSid); if (ns && ns.health === 'idle') break; }

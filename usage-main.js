@@ -69,6 +69,28 @@ function createUsage({ userData, machine, snapshot, limits, limitsPending, peer,
   }
   // Opening the board before this launch's first look at the logs starts that look now, and says so: stored numbers are
   // yesterday's and a new install has none, neither of which means nothing was used.
+  // routing flags: a JSON file another tool writes ({ sessions: [{ sid, top, flags: [{ kind, why, fix }] }] }); its path is the
+  // generic setting usageFlagsFile (mesh.local.json, or MESH_USAGE_FLAGS_FILE). Re-read only when the file's mtime changes.
+  let flagsCache = { file: '', mtime: 0, bySid: new Map(), at: 0 };
+  function readFlags() {
+    const f = (process.env.MESH_USAGE_FLAGS_FILE || NAME.usageFlagsFile || '').replace(/^~(?=\/)/, home);
+    if (!f) return null;
+    try {
+      const st = require('fs').statSync(f);
+      if (flagsCache.file !== f || flagsCache.mtime !== st.mtimeMs) {
+        const j = JSON.parse(require('fs').readFileSync(f, 'utf8')), m = new Map();
+        for (const x of j.sessions || []) if (x && x.sid && Array.isArray(x.flags) && x.flags.length) m.set(x.sid, x);
+        flagsCache = { file: f, mtime: st.mtimeMs, bySid: m, at: j.at || 0, hours: j.hours || 0 };
+      }
+      return flagsCache;
+    } catch { return null; }
+  }
+  function joinFlags(d, fc) {
+    if (!fc || !fc.bySid.size || !d.ranked) return;
+    const tag = e => { const hit = (e.sids || []).map(x => fc.bySid.get(x.sid)).filter(Boolean); if (hit.length) e.flags = hit.flatMap(h => h.flags.map(f => ({ ...f, top: h.top })));
+      for (const c of e.children || []) tag(c); };
+    for (const p of Object.values(d.ranked)) for (const e of p.top || []) tag(e);
+  }
   async function dash() {
     if (!scanned && !busy) tick();
     readCredits();
@@ -76,8 +98,9 @@ function createUsage({ userData, machine, snapshot, limits, limitsPending, peer,
     // one number for both Macs: the first time, wait for the other Mac's share too, and say so when it can't be had
     const p = peer(), other = p && p.label ? p.label() : '', synced = p && (d.peers[p.name()] || Object.values(d.peers)[0]) || 0;
     const peerInfo = p && p.configured() ? { label: other, online: p.online(), at: synced, err: peerErr } : null;
-    return { ...d, ready: d.ready && !(busy && peerInfo && peerInfo.online && !synced), limits: limits() || [], limitsPending: !!(limitsPending && limitsPending()), refreshing: busy, scanErr, peerInfo, ollama: credits, ollamaPending: !credits };
+    const fc = readFlags(); joinFlags(d, fc);
+    return { ...d, flagsAt: fc ? fc.at : 0, ready: d.ready && !(busy && peerInfo && peerInfo.online && !synced), limits: limits() || [], limitsPending: !!(limitsPending && limitsPending()), refreshing: busy, scanErr, peerInfo, ollama: credits, ollamaPending: !credits };
   }
-  return { start, tick, dash, session, sessionLocal: sessionView, rows: since => use('rows', since), setManual: async p => { await use('setManual', p); }, summary: () => sum };
+  return { flags: { read: readFlags, join: joinFlags }, start, tick, dash, session, sessionLocal: sessionView, rows: since => use('rows', since), setManual: async p => { await use('setManual', p); }, summary: () => sum };
 }
 module.exports = { createUsage };

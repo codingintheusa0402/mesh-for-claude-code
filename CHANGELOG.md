@@ -2,6 +2,14 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-22 — Launch hook for local add-ons
+- An optional `local/session-rules.js` can add launch flags (for example `--append-system-prompt '…'`) to every session Mesh starts or refreshes. Missing or failing hook: the launch is unchanged.
+- Phone add-on rows can pass an inline `svg` icon.
+
+## 2026-12-22 — Usage view: tokens by model per session
+- Each session row has a thin stacked bar by model family; the detail card has a Model / Tokens / Share / Calls table.
+- Optional setting `usageFlagsFile` (mesh.local.json): a JSON file `{ at, sessions: [{ sid, top, flags: [{ kind, why, fix }] }] }`. Flagged sessions get a "Routing" chip, the flag text in the detail card, and a "Flagged" filter. No file, no chip.
+
 ## 2026-12-16 — Fix: `~` as a session's start folder
 - The refresh setting `cwd` accepts a bare `~` for the home folder; before, it was ignored without a message.
 

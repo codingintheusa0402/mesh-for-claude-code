@@ -47,13 +47,29 @@
   const seg = (id, items, on) => `<span class="u-seg" id="${id}">${items.map(([k, l]) => `<button data-k="${k}" class="${k === on ? 'on' : ''}">${l}</button>`).join('')}</span>`;
   // one row per logical session (all its generations); a folder's script runs sit indented under their session
   const famOf = m => { m = String(m || '').toLowerCase(); for (const f of ['fable', 'mythos', 'opus', 'sonnet', 'haiku']) if (m.includes(f)) return f; return 'other'; };
-  function ranked(d, p) {
+  // the thin stacked bar: one segment per model family, the whole bar as long as the session's share of the biggest one
+  const famList = s => Object.entries(s.byFam || {}).map(([f, v]) => ({ family: f, tok: v.tok, calls: v.calls })).filter(x => x.tok > 0).sort((a, b) => b.tok - a.tok);
+  function famBar(s, max) {
+    const f = famList(s), tot = f.reduce((n, x) => n + x.tok, 0) || 1, w = Math.max(.6, s.tok / max * 100);
+    if (!f.length) return `<span class="u-bar" style="width:${w}%;background:${barColor(s)}"></span>`;
+    return `<span class="u-fbar" style="width:${w}%">${f.map(x => `<span title="${esc(MODEL[x.family] || x.family)} ${fmt(x.tok)} (${Math.round(x.tok / tot * 100)}%)" style="flex:${x.tok} 1 0;background:${famColor(x.family)}"></span>`).join('')}</span>`;
+  }
+  const chip = s => s.flags && s.flags.length ? ` <em class="u-chip" title="${esc(s.flags.map(f => f.kind + ': ' + f.why).join('\n'))}">Routing</em>` : '';
+  const flagText = s => !s.flags || !s.flags.length ? '' : `<div class="u-flag"><b>Routing flag</b>${s.flags.map(f => `<div><span class="u-fk">${esc(f.kind)}</span> ${esc(f.why)}${f.fix ? `<div class="u-dim">Fix: ${esc(f.fix)}</div>` : ''}</div>`).join('')}</div>`;
+  function modelTable(s) {
+    const f = famList(s), tot = f.reduce((n, x) => n + x.tok, 0) || 1;
+    if (!f.length) return '';
+    return `<h5>By model</h5><div class="u-mt">${f.map(x => `<div class="u-mtr"><span class="u-mtn"><i style="background:${famColor(x.family)}"></i>${esc(MODEL[x.family] || x.family)}</span><span class="u-mtv">${fmt(x.tok)}</span><span class="u-mts">${Math.round(x.tok / tot * 100)}%</span><span class="u-mtc">${fmt(x.calls)} calls</span></div>`).join('')}</div>`;
+  }
+  function ranked(d, p, only) {
     const r = d.ranked[p], max = Math.max(1, ...r.top.map(s => s.tok));
     if (!r.top.length) return `<div class="u-empty">No tokens used in this period yet.</div>`;
+    const hasF = e => (e.flags && e.flags.length) || (e.children || []).some(hasF);
+    if (only && !r.top.some(hasF)) return `<div class="u-empty">No flagged sessions in this period.</div>`;
     const row = (s, id, sub) => { const g = s.gens && s.gens.length > 1 ? ` <em class="u-gens">${s.gens.length} gens</em>` : '', m = s.setModel ? ` <em class="u-gens">→ ${esc(MODEL[s.setModel] || s.setModel)}</em>` : '';
-      return `<button class="u-row${sub ? ' u-sub' : ''}" data-i="${id}" title="${esc(s.project)} · ${fmt(s.tok)} tokens · ${Math.round(s.tok / r.total * 100)}% · ${esc(MODEL[famOf(s.model)] || '')}"><span class="u-name">${sub ? '└ ' : ''}${esc(s.name)}${g}${m}</span><span class="u-track"><span class="u-bar" style="width:${Math.max(.6, s.tok / max * 100)}%;background:${barColor(s)}"></span></span><span class="u-val">${fmt(s.tok)}<i>${Math.round(s.tok / r.total * 100)}%</i></span></button>`; };
-    return r.top.map((s, i) => row(s, i) + (s.children || []).map((c, j) => row(c, i + '.' + j, true)).join('')).join('')
-      + (r.otherN ? `<div class="u-rest">${r.otherN} more session${r.otherN > 1 ? 's' : ''}: ${fmt(r.other)}</div>` : '');
+      return `<button class="u-row${sub ? ' u-sub' : ''}" data-i="${id}" title="${esc(s.project)} · ${fmt(s.tok)} tokens · ${Math.round(s.tok / r.total * 100)}% · ${esc(MODEL[famOf(s.model)] || '')}"><span class="u-name"><span class="u-nt">${sub ? '└ ' : ''}${esc(s.name)}</span>${g}${m}${chip(s)}</span><span class="u-track">${famBar(s, max)}</span><span class="u-val">${fmt(s.tok)}<i>${Math.round(s.tok / r.total * 100)}%</i></span></button>`; };
+    return r.top.map((s, i) => only && !hasF(s) ? '' : row(s, i) + (s.children || []).map((c, j) => only && !(c.flags && c.flags.length) ? '' : row(c, i + '.' + j, true)).join('')).join('')
+      + (r.otherN && !only ? `<div class="u-rest">${r.otherN} more session${r.otherN > 1 ? 's' : ''}: ${fmt(r.other)}</div>` : '');
   }
   function stacked(d) {
     const slot = Object.fromEntries(d.projects.map(p => [p.name, SLOT[p.slot % SLOT.length]])), max = Math.max(1, ...d.days.map(x => x.total)), top = niceTop(max), H = 170;
@@ -88,7 +104,7 @@
     return `<div class="u-det"><h4>${esc(s.name)}</h4><div class="u-dim">${esc(s.project)} · mostly ${esc(MODEL[famOf(s.model)] || '?')}${s.budget ? ` · daily budget ${fmt(s.budget)}` : ''}</div>${modelPick(s, models)}
       <div class="u-mini" style="height:${T}px">${x.days.map(d => `<span title="${date(d.day)}: ${fmt(d.tok)}" style="height:${Math.max(d.tok ? 2 : 0, d.tok / max * T)}px;background:${barColor(s)}"></span>`).join('')}</div>
       <div class="u-minit"><span>${date(x.days[0].day)}</span><span>Daily tokens, peak ${fmt(max)}</span><span>Today</span></div>
-      ${x.partial ? '<div class="u-dim">The other Mac is offline, so its part of this session is missing.</div>' : ''}${gens(s)}<h5>Heaviest turns</h5>${x.turns.length ? x.turns.map(t => `<div class="u-turn"><span class="u-tt">${esc(stamp(t.at))}</span><span class="u-tv">${fmt(t.tok)}</span><span class="u-tx">${esc(t.text || 'No prompt text on record')}${t.calls > 1 ? ` <em>${t.calls} calls</em>` : ''}</span></div>`).join('') : '<div class="u-empty">No turn details on record.</div>'}</div>`;
+      ${x.partial ? '<div class="u-dim">The other Mac is offline, so its part of this session is missing.</div>' : ''}${flagText(s)}${modelTable(s)}${gens(s)}<h5>Heaviest turns</h5>${x.turns.length ? x.turns.map(t => `<div class="u-turn"><span class="u-tt">${esc(stamp(t.at))}</span><span class="u-tv">${fmt(t.tok)}</span><span class="u-tx">${esc(t.text || 'No prompt text on record')}${t.calls > 1 ? ` <em>${t.calls} calls</em>` : ''}</span></div>`).join('') : '<div class="u-empty">No turn details on record.</div>'}</div>`;
   }
   // both Macs are one total; when the other's share is missing or old, say that next to the total
   function peerGap(d) {
@@ -103,19 +119,21 @@
     return `<div class="u-foot">This month by machine: ${m || 'none yet'}${peers ? `. ${peers}` : ''}. Counts and session names only, stored on this Mac.</div>`;
   }
 
+  const anyFlag = d => Object.values(d.ranked || {}).some(p => (p.top || []).some(function f(e) { return (e.flags && e.flags.length) || (e.children || []).some(f); }));
   let openRun = 0;
   window.usageView = { open(host) {
-    let d = null, period = 'week', pick = null;
+    let d = null, period = 'week', pick = null, flagged = false;
     const draw = () => {
       if (!d) return host.box(`<div class="uview"><div class="u-h"><h2>Token usage</h2></div><div class="u-empty">Reading…</div></div>`);
       if (d.failed || (!d.ready && d.scanErr)) { host.box(`<div class="uview"><div class="u-h"><h2>Token usage</h2></div><div class="u-empty">Couldn't read token usage${d.scanErr || d.failed ? ': ' + esc(d.scanErr || d.failed) : ''}. <button id="uRetry">Try again</button></div></div>`); const r = document.getElementById('uRetry'); if (r) r.onclick = () => { d = null; draw(); load(); }; return; }
       if (!d.ready) return host.box(`<div class="uview"><div class="u-h"><h2>Token usage</h2></div><div class="u-empty">${d.progress ? `Reading your logs the first time: ${Math.round(d.progress.done / (d.progress.total || 1) * 100)}%` : d.peerInfo && d.peerInfo.online ? `Adding ${esc(d.peerInfo.label)}'s usage…` : 'Reading…'}</div></div>`);
       host.box(`<div class="uview"><div class="u-h"><h2>Token usage</h2><span class="u-dim">${d.refreshing ? `Updating… last read ${esc(stamp(d.scanAt || d.at))}` : d.scanErr ? `Couldn't update, from ${esc(stamp(d.scanAt || d.at))}` : `Updated ${esc(stamp(d.scanAt || d.at))}`}</span></div>
         ${cards(d)}${peerGap(d)}${plan(d)}${ollama(d)}
-        <section><div class="u-sh"><h3>Sessions</h3>${seg('uP', [['day', 'Day'], ['week', 'Week'], ['month', 'Month']], period)}</div><div id="uRank">${ranked(d, period)}</div><div id="uDet"></div></section>
+        <section><div class="u-sh"><h3>Sessions</h3>${anyFlag(d) ? `<button id="uFlag" class="u-fbtn${flagged ? ' on' : ''}" title="Only sessions flagged for routing">Flagged</button>` : ''}${seg('uP', [['day', 'Day'], ['week', 'Week'], ['month', 'Month']], period)}</div><div id="uRank">${ranked(d, period, flagged && anyFlag(d))}</div><div id="uDet"></div></section>
         <section><div class="u-sh"><h3>Last 30 days by project</h3></div>${stacked(d)}</section>
         <section><div class="u-sh"><h3>By model</h3></div>${models(d)}</section>${foot(d)}</div>`, true);
       const root = document.querySelector('.uview');
+      const fb = root.querySelector('#uFlag'); if (fb) fb.onclick = () => { flagged = !flagged; pick = null; draw(); };
       root.querySelectorAll('#uP button').forEach(b => b.onclick = () => { period = b.dataset.k; pick = null; draw(); });
       root.querySelectorAll('.u-row').forEach(b => b.onclick = async () => {
         const [i, j] = String(b.dataset.i).split('.'), p = d.ranked[period].top[+i], s = j != null ? p.children[+j] : p, el = root.querySelector('#uDet');
