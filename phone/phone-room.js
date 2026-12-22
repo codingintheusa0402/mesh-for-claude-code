@@ -27,7 +27,7 @@ const Room = (() => {
 
   function mount(host, s) {
     unmount();
-    host.innerHTML = `<div class="cr-scroll"><div class="cr-msgs"></div><div class="cr-typing" hidden></div></div><button class="cr-jump" hidden aria-label="Newest messages"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg></button>`;
+    host.innerHTML = `<div class="cr-crew" hidden></div><div class="cr-scroll"><div class="cr-msgs"></div><div class="cr-typing" hidden></div></div><button class="cr-jump" hidden aria-label="Newest messages"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg></button>`;
     R = { sid: s.sid, host, items: [], pending: (mount.keep && mount.keep.sid === s.sid) ? mount.keep.pending : [], open: new Set(), stick: true, first: true,
       busy: false, timer: 0, health: s.health, scroll: host.querySelector('.cr-scroll'), msgs: host.querySelector('.cr-msgs'), jump: host.querySelector('.cr-jump') };
     mount.keep = null;
@@ -82,7 +82,7 @@ const Room = (() => {
   // a snapshot arrived (phone.js renderSplit): the typing bubble, and a fresh look when the session starts or stops working
   function update(s) {
     if (!mounted() || s.sid !== R.sid) return;
-    const was = R.health; R.health = s.health; typing(s);
+    const was = R.health; R.health = s.health; typing(s); crewHead(s);
     if ((was === 'working') !== (s.health === 'working')) { clearTimeout(R.timer); R.timer = setTimeout(() => refresh(), 300); }
   }
   function typing(s) {
@@ -116,9 +116,26 @@ const Room = (() => {
     return `<div class="cr-pics${m.imgs.length > 1 ? ' grid' : ' one'}">${m.imgs.map(x => { const r = media.get(s.sid + '|' + x.key);
       return `<img class="cr-pic" alt="" data-key="${esc(x.key)}"${r ? ` src="${r.url}"` : ''}>`; }).join('')}</div>`;
   }
+  // ---------- crew teammates (crew-view.js): chips under the header, their asks and replies as cards ----------
+  const crewHue = n => { let h = 0; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+  const crewChips = s => (s.crew || []).map(m => `<span class="cw-chip st-${esc(m.status)}" style="--cw:${crewHue(m.name)}" title="${esc(m.name + ' · ' + (m.model || m.engine) + ' · ' + m.status)}">`
+    + (m.status === 'working' ? '<i class="cw-spin"></i>' : '<i class="cw-dot"></i>') + `<b>${esc(m.name)}</b><small>${esc(m.model || m.engine)}</small>`
+    + (m.status === 'error' ? '<em>error</em>' : '') + '</span>').join('');
+  function crewHead(s) {
+    const el = R && R.host.querySelector('.cr-crew'); if (!el) return;
+    const h = crewChips(s); if (el._h === h) return; el._h = h; el.innerHTML = h; el.hidden = !h;
+  }
+  function crewCard(m) {
+    const long = m.x.length > 600 && !R.open.has(m.id), br = long ? m.x.lastIndexOf('\n\n', 500) : -1;
+    const cut = long ? (br > 160 ? m.x.slice(0, br) : m.x.slice(0, 500).replace(/\s+\S*$/, '') + '…') : m.x;
+    const body = typeof mdToHtml === 'function' ? mdToHtml(cut) : esc(cut);
+    const what = m.dir === 'ask' ? 'asked by Claude' : m.dir === 'error' ? 'failed' : 'replied';
+    return `<div class="cr-msg crew ${esc(m.dir)}" style="--cw:${crewHue(m.mate)}"><div class="cw-card"><div class="cw-h"><b>${esc(m.mate)}</b><span>${esc(m.model || m.engine)}</span><em>${what}</em>${m.t ? `<time>${esc(fmtTime(m.t))}</time>` : ''}</div>`
+      + `<div class="cw-b cr-bub md">${body}</div>${long ? `<div class="cw-more" data-open="${esc(m.id)}">Show more</div>` : ''}</div></div>`;
+  }
   function draw() {
     if (!R) return; const s = sess(); if (!s) return;
-    typing(s);
+    typing(s); crewHead(s);
     const all = parts(R.items.concat(R.pending)), blocks = [];
     let lastDay = '';
     for (let i = 0; i < all.length; i++) {
@@ -132,6 +149,7 @@ const Room = (() => {
         if (!open) blocks.push(['m' + key, `<div class="cr-sys more" data-open="${esc(key)}"><span>+ ${run.length - 3} more tool calls</span></div>`]);
         i = j; continue;
       }
+      if (m.k === 'crew') { blocks.push(['x' + m.id, crewCard(m)]); continue; }
       const sameMin = (a, b) => a && b && a.k === b.k && Math.floor(a.t / 6e4) === Math.floor(b.t / 6e4);
       const first = !(pv && pv.k === m.k && new Date(pv.t).toDateString() === day), lastOfMin = !sameMin(m, nx);
       const time = m.pending ? (lastOfMin ? `<span class="cr-t"><b class="cr-rc" title="Not in the transcript yet">1</b></span>` : '') : lastOfMin && m.t ? `<span class="cr-t">${esc(fmtTime(m.t))}</span>` : '';

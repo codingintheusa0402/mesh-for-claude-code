@@ -510,12 +510,24 @@ function mountTerm(host, id, box, sid) {
   wireControls(box, id, sid);
 }
 // the key row and the input pill under a session's terminal (or its chat room): keys and text go to the terminal
+// "@" at the start of the box offers gpt, gemini, claude, all (crew teammates); picking only inserts the text
+function atMenuPhone(box, inp) {
+  const tin = box.querySelector('.tin'); if (!tin) return;
+  const show = () => {
+    let pop = tin.querySelector('.cw-at'); const m = /^@([a-z]*)$/i.exec(inp.value), list = m ? ['gpt', 'gemini', 'claude', 'all'].filter(x => x.startsWith(m[1].toLowerCase())) : [];
+    if (!list.length) { if (pop) pop.remove(); return; }
+    if (!pop) { pop = document.createElement('div'); pop.className = 'cw-at'; tin.appendChild(pop);
+      pop.addEventListener('pointerdown', e => { const b = e.target.closest('[data-m]'); if (!b) return; e.preventDefault(); inp.value = '@' + b.dataset.m + ' '; pop.remove(); inp.focus(); }); }
+    pop.innerHTML = list.map(x => `<div class="cw-it" data-m="${x}"><b>@${x}</b></div>`).join('');
+  };
+  inp.addEventListener('input', show);
+}
 function wireControls(box, id, sid) {
   const write = d => api('/api/term/' + encodeURIComponent(id), { data: d });
   box.querySelectorAll('.keys button').forEach(b => b.onclick = () => write(decodeURIComponent(b.dataset.k)));
   const inp = box.querySelector('.tIn'), go = () => { const typed = inp.value, atts = takeAtts(inp), v = atts.length ? withAtts(typed, atts) : typed;
     write(v); setTimeout(() => write('\r'), 60); inp.value = ''; if (sid) Room.pending(sid, typed, atts); };
-  box.querySelector('.tGo').onclick = go; box.querySelector('.tAtt').onclick = () => attachInto(inp, { term: id }); inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  atMenuPhone(box, inp); box.querySelector('.tGo').onclick = go; box.querySelector('.tAtt').onclick = () => attachInto(inp, { term: id }); inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
 }
 // Claude Code's full redraws erase the scrollback (ESC[3J) — on the phone, keep the history so you can scroll back
 const keepHist = d => String(d).replace(/\x1b\[3J/g, '');

@@ -210,6 +210,7 @@
     const el = document.createElement('div'); el.className = 'chatroom';
     el.innerHTML = `<div class="cr-head"><span class="cr-av"></span><div class="cr-who"><div class="cr-name"></div><div class="cr-sub"></div></div>
         <span class="cr-hb ct-main" data-a="pop" title="Open in its own window (or drag its tab out of the window)">${SVG.pop}</span><span class="cr-hb ct-main" data-a="term" title="Show the terminal">${SVG.term}</span><span class="cr-hb ct-main" data-a="menu" title="Commands">${SVG.menu}</span><span class="cr-hb ct-det" data-a="dock" title="Back into the main window">${SVG.dock}</span></div>
+      <div class="cr-crew" hidden></div>
       <div class="cr-scroll"><div class="cr-msgs"></div><div class="cr-typing" hidden></div></div>
       <button class="cr-jump" hidden title="Newest messages">${SVG.down}</button>
       <div class="cr-choice" hidden></div>
@@ -238,8 +239,13 @@
     el.querySelector('.cr-jump').onclick = () => { R.scroll.scrollTop = R.scroll.scrollHeight; };
     const grow = () => { R.ta.style.height = 'auto'; R.ta.style.height = Math.min(140, R.ta.scrollHeight) + 'px'; R.send.disabled = !R.ta.value.trim() && !R.att.length; };
     R.grow = grow;
-    R.ta.addEventListener('input', grow);
+    R.ta.addEventListener('input', () => { grow(); atMenu(R); });
     R.ta.addEventListener('keydown', e => {
+      if (R.at && !e.isComposing) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); R.at.i = (R.at.i + (e.key === 'ArrowDown' ? 1 : -1) + R.at.list.length) % R.at.list.length; atMenu(R); e.stopPropagation(); return; }
+        if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pickAt(R, R.at.list[R.at.i]); e.stopPropagation(); return; }
+        if (e.key === 'Escape') { R.at = null; const pp = R.el.querySelector('.cw-at'); if (pp) pp.remove(); e.stopPropagation(); return; }
+      }
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); doSend(R); }
       e.stopPropagation();
     });
@@ -431,6 +437,7 @@
         if (open) for (const x of run) out.push(`<div class="cr-sys"><span title="${esc(x.x)}">${esc(x.x)}</span></div>`);
         i = j; continue;
       }
+      if (m.k === 'crew') { out.push(crewCard(R, m)); continue; }
       // a prompt typed by automation (Autopilot wake-up, Mesh refresh, a relay): a quiet notice in the middle, not your bubble
       if (m.k === 'u' && m.auto && !m.pending) {
         const long = m.x.length > 160 && !R.open.has(m.id), cut = long ? m.x.slice(0, 140).replace(/\s+\S*$/, '') + '…' : m.x;
@@ -536,8 +543,35 @@
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeViewer(); }
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && viewer.keys.length > 1) { e.preventDefault(); e.stopPropagation(); viewer.i = (viewer.i + (e.key === 'ArrowLeft' ? -1 : 1) + viewer.keys.length) % viewer.keys.length; viewer.show(); }
   }, true);
+  // ---------- crew teammates (crew-view.js): chips in the header, their asks and replies as cards in the room ----------
+  const CREW_TXT = { working: 'working', error: 'error', idle: 'idle' };
+  const crewKey = s => (s.crew || []).map(m => m.name + m.model + m.status).join(',');
+  const crewHue = n => { let h = 0; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+  const crewChips = s => (s.crew || []).map(m => `<span class="cw-chip st-${esc(m.status)}" style="--cw:${crewHue(m.name)}" title="${esc(m.name + ' · ' + (m.model || m.engine) + ' · ' + (CREW_TXT[m.status] || m.status))}">`
+    + (m.status === 'working' ? '<i class="cw-spin"></i>' : '<i class="cw-dot"></i>') + `<b>${esc(m.name)}</b><small>${esc(m.model || m.engine)}</small>`
+    + (m.status === 'error' ? '<em>error</em>' : '') + '</span>').join('');
+  function crewCard(R, m) {
+    const long = m.x.length > 700 && !R.open.has(m.id), br = long ? m.x.lastIndexOf('\n\n', 600) : -1;
+    const cut = long ? (br > 200 ? m.x.slice(0, br) : m.x.slice(0, 600).replace(/\s+\S*$/, '') + '…') : m.x;
+    const body = typeof mdToHtml === 'function' ? mdToHtml(cut) : esc(cut);
+    const what = m.dir === 'ask' ? 'asked by Claude' : m.dir === 'error' ? 'failed' : 'replied';
+    return `<div class="cr-msg crew ${esc(m.dir)}" style="--cw:${crewHue(m.mate)}"><div class="cw-card"><div class="cw-h"><b>${esc(m.mate)}</b><span>${esc(m.model || m.engine)}</span><em>${what}</em>${m.t ? `<time>${esc(fmtTime(m.t))}</time>` : ''}</div>`
+      + `<div class="cw-b cr-bub md">${body}</div>${long ? `<div class="cw-more" data-open="${esc(m.id)}">Show more</div>` : ''}</div></div>`;
+  }
+  // "@" at the start of the box: gpt, gemini, claude, all (only inserts text; Enter or a click picks, Esc closes)
+  const MATES = ['gpt', 'gemini', 'claude', 'all'];
+  function atMenu(R) {
+    const ta = R.ta, box = R.el.querySelector('.cr-input'); let pop = box.querySelector('.cw-at');
+    const m = /^@([a-z]*)$/i.exec(ta.value), list = m ? MATES.filter(x => x.startsWith(m[1].toLowerCase())) : [];
+    if (!list.length) { if (pop) pop.remove(); R.at = null; return; }
+    if (!pop) { pop = document.createElement('div'); pop.className = 'cw-at'; box.appendChild(pop); pop.addEventListener('mousedown', e => { const b = e.target.closest('[data-m]'); if (!b) return; e.preventDefault(); pickAt(R, b.dataset.m); }); }
+    R.at = { list, i: Math.min(R.at ? R.at.i : 0, list.length - 1) };
+    pop.innerHTML = list.map((x, i) => `<div class="cw-it${i === R.at.i ? ' on' : ''}" data-m="${x}"><b>@${x}</b></div>`).join('');
+  }
+  function pickAt(R, name) { R.ta.value = '@' + name + ' '; R.ta.focus(); R.ta.dispatchEvent(new Event('input')); }
   function head(R, s) {
-    const k = [s.name, s.health, colorOf(s), s.model, s.subagents, s.hostLabel, picOf(s, 128)].join('|'); if (R.headKey === k) return; R.headKey = k;
+    const k = [s.name, s.health, colorOf(s), s.model, s.subagents, s.hostLabel, picOf(s, 128), crewKey(s)].join('|'); if (R.headKey === k) return; R.headKey = k;
+    const cw = R.el.querySelector('.cr-crew'); cw.innerHTML = crewChips(s); cw.hidden = !cw.innerHTML;
     R.el.querySelector('.cr-av').innerHTML = avatar(s, '', true);
     R.el.querySelector('.cr-name').textContent = s.name;
     R.el.querySelector('.cr-sub').innerHTML = `${SVG.person}<span>${2 + (s.subagents || 0)}</span>${s.model ? `<span class="cr-model">${esc(String(s.model).replace('claude-', ''))}</span>` : ''}${s.hostLabel ? `<span class="cr-model">${esc(s.hostLabel)}</span>` : ''}`;

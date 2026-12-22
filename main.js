@@ -675,6 +675,7 @@ let sessionGroups = { groups: {}, members: {} };
 try { sessionGroups = { ...sessionGroups, ...JSON.parse(fs.readFileSync(GROUPS_FILE, 'utf8')) }; } catch { }
 const saveGroups = () => { try { fs.writeFileSync(GROUPS_FILE, JSON.stringify(sessionGroups)); } catch { } };
 function groupSessions(snapshot) {
+  require('./crew-view').annotate(snapshot);   // crew teammates per session (header chips)
   for (const s of snapshot.sessions || []) { const g = sessionGroups.members[baseSid(s.remoteSid || s.sid)]; if (g && sessionGroups.groups[g]) s.group = g; }
   snapshot.groups = sessionGroups.groups;
 }
@@ -1447,7 +1448,7 @@ function initPhone() {
     codemap: { status: sid => cmCall(sid, 'status'), html: sid => cmCall(sid, 'html'), op: (sid, op) => ['generate', 'cancel'].includes(op) ? cmCall(sid, op) : { ok: false } },
     details: sid => sessionDetails(sid),
     stamps: sid => stampsFor(core.findTranscript(sid)),
-    chat: (sid, n) => require('./transcript-chat').chatFor(core.findTranscript(sid), n),
+    chat: (sid, n) => require('./crew-view').merge(sid, require('./transcript-chat').chatFor(core.findTranscript(sid), n)),
     choice: sid => choiceOf(sid), choose: (sid, i, label) => chooseIn(sid, i, label),
     chatMedia: (sid, key, full) => require('./transcript-chat').mediaFor(core.findTranscript(sid), key, full),
     // add-ons for this machine (local/main.js may return phone: { '<channel>': fn(body) }): /api/local/<channel> on the phone
@@ -1490,7 +1491,7 @@ ipcMain.handle('stamps', (_e, sid) => isView(String(sid || '')) ? [] : stampsFor
 const { chatFor } = require('./transcript-chat');
 ipcMain.handle('chat:get', (_e, sid, n) => { sid = String(sid || ''); if (isView(sid)) return null;   // view-only machine: no transcripts
   const s = liveSession(sid); return peerLink && ((s && s.onPeer) || (!s && peerLink.owns(sid)))
-  ? peerLink.forward('GET', '/api/chat', undefined, { sid, n: String(+n || 150) }).catch(() => null) : chatFor(core.findTranscript(sid), n); });
+  ? peerLink.forward('GET', '/api/chat', undefined, { sid, n: String(+n || 150) }).catch(() => null) : require('./crew-view').merge(sid, chatFor(core.findTranscript(sid), n)); });
 // a choice the session is waiting on (paneChoice), and picking one; a session on the other Mac goes there
 const choiceOf = sid => { const s = liveSession(sid); return s && s.pane && !s.owner ? paneChoice(s.pane) : null; };
 const chooseIn = (sid, i, label) => { const s = liveSession(sid); return s && s.pane && !s.owner ? paneChoose(s.pane, +i, label) : { ok: false, err: 'not a terminal session' }; };

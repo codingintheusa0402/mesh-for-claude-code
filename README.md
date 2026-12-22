@@ -223,6 +223,22 @@ All optional; without it the Browser view lists the DevTools ports from `chromeP
 | `portLog` | Log with a `launch <kind>` line per Chrome start (restarts today). |
 | `personal` | Regex of session names that belong on the personal Chrome; others belong on work. `infraOwners` (regex): helper tab owners that never count as misplaced. |
 
+## Crew: teammates on other models
+
+`crew/crew.py` (Python 3 standard library) lets a session ask OpenAI Codex CLI (`gpt`), Google Antigravity CLI (`gemini`, command `agy`) or another Claude (`claude`) in the same folder and session. Each mate keeps its own conversation per session and resumes it.
+
+```
+python3 crew/crew.py ask gpt "review src/foo.py for races"      # [--engine codex|agy|claude --model M --effort E --write --timeout S --task-file F]
+python3 crew/crew.py panel "is this design sound?" --mates gpt,gemini,claude
+python3 crew/crew.py list | reset gpt | status | models codex
+```
+
+- Read-only by default (codex own permission profile, agy `--mode plan`, claude read tools only, default model sonnet). `--write` allows edits, one writer per folder (lock file). No bypass flags are ever used.
+- Sign in to each CLI yourself (`codex login`, `agy login`, `claude auth login`); `crew.py status` shows what is installed and signed in without reading credentials.
+- Folder guard: `crewBlocked` (list of paths) in `mesh.local.json` or `~/.mesh/crew/config.json`. In those folders (symlinks resolved) only the `claude` mate may run, and `gpt` / `gemini` cannot open them from any other folder either. `crewDenyRead` adds more closed paths; keys, tokens, mail and browser profiles (`~/.ssh`, `~/.config`, `~/.claude`, …) are always closed. Codex enforces this with its permission profile, agy runs under macOS `sandbox-exec` (on other systems agy has no such read block).
+- State for UIs: `~/.mesh/crew/<sid>/state.json` and `log.jsonl` (folder 0700, files 0600). Session id: `--session`, else `$CLAUDE_CODE_SESSION_ID`.
+- `crew/SKILL.md` is a ready skill (copy it into `~/.claude/skills/crew/`). Tests: `python3 -m unittest discover -s crew/tests`.
+
 ## Performance
 
 - Rendering is GPU-accelerated 2D canvas, **on demand**: the mesh animates for 3 seconds after something changes (your input, a session arriving or changing state), then holds still and draws nothing. New numbers alone redraw one still frame, at most every 5 seconds. It draws nothing while the window is hidden, minimised, occluded or locked.
