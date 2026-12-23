@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-23 — Git file watchers no longer count as running jobs
+- Claude Code starts `git fsmonitor--daemon` helpers that live as long as the session. They were counted as background tasks, so a refresh was skipped again and again ("N child job(s) still running"), and after a forced refresh the old session stayed open beside the new one. They are now treated as helpers, so the old session closes once its real jobs have finished.
+
 ## 2026-12-22 — Fixed session name per tmux window
 - Optional `windowNames` in `mesh.local.json`: `{ "<tmux session>:<window>": "<session name>" }`. A session in a mapped window is always shown under that name, whatever title the conversation got. Use it for a session that a script starts and clears before each job: its title changed after every clear, so its refresh mode, model, working hours and launch flags stopped applying, and the nightly refresh treated each new title as another session.
 

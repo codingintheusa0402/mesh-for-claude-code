@@ -268,7 +268,8 @@ function createRefresh(ctx) {
   //  Claude: its Bash tasks (direct child shells from Claude's shell snapshot) and anything they started;
   //  Hermes: its background processes (~/.hermes/processes.json, owner = this session) that are alive;
   //  tmux: other panes in the session's folder running something that isn't a shell, an agent or a viewer.
-  const HELPER = /(^|\/)(caffeinate|uvx?|npx|npm exec)\b|mcp|rea-agents|\bnode\b.*\.bin\/rea\b/i;
+  // fsmonitor--daemon (2026-12-23): the git file watcher Claude Code starts itself. It lives as long as the session, so it is never a job to wait for.
+  const HELPER = /(^|\/)(caffeinate|uvx?|npx|npm exec)\b|mcp|rea-agents|\bnode\b.*\.bin\/rea\b|\bfsmonitor--daemon\b/i;
   function jobsOf(s) {
     const out = [];
     if (s.kind === 'hermes') {
