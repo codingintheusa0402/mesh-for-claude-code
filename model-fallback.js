@@ -8,6 +8,13 @@
 //   - one alert when a fallback starts and one when it ends, listing the sessions (the alert command in mesh.local.json)
 //   - the state is in <userData>/model-fallback.json; each session in the snapshot carries `fallback` {from,to,at,reason}
 // Config (mesh.local.json, optional): "modelFallback": { "enabled": true, "to": "sonnet", "back": "opus" }
+// Limit fallback (2026-12-24, separate from the outage logic): for sessions named in the local config
+//   "limitFallback": { "<exact session name>": { "from": "claude-fable-5-2", "to": "claude-opus-5-6" } }
+// a session on `from` whose own weekly model limit (limits entry kind 'weekly_scoped', label has the family of `from`) is at 100%
+// is switched to `to` with the literal `/model <to>` at a safe point; once resetsAt has passed and the fresh entry shows < 100%
+// it is switched back. Skipped (one log line) while 'All models' is at 100% too, since `to` would be blocked as well. Nothing is
+// sent while a dialog is on screen ("needs Kevin"); only `/model <id>` is ever typed. Effort is never touched. ctx.getLimits()
+// returns core.usage() ({ limits, at }); stale data (> 15 min) means do nothing. No timer of its own: it runs in tick().
 // QA hooks: MESH_FALLBACK_PROBE (a command: exit 0 = Opus works), MESH_FALLBACK_STATUS (a JSON file in place of the status page).
 const fs = require('fs'), path = require('path'), os = require('os'), https = require('https'), { execFile } = require('child_process');
 
@@ -20,7 +27,7 @@ module.exports = function createFallback(ctx) {
   // ctx: userData, getSnap, sendToSession, alert(title, body), claudeBin(), log(line), conf
   const conf = Object.assign({ enabled: true, to: 'sonnet', back: 'opus' }, ctx.conf || {});
   const FILE = path.join(ctx.userData, 'model-fallback.json'), SETTINGS = path.join(os.homedir(), '.claude', 'settings.json');
-  let st = { active: {}, startedAt: 0, alerted: false, okSince: 0, lastProbe: 0, incident: null, statusAt: 0, ended: [] };
+  let st = { limit: {}, active: {}, startedAt: 0, alerted: false, okSince: 0, lastProbe: 0, incident: null, statusAt: 0, ended: [] };
   try { Object.assign(st, JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { }
   const save = () => { try { fs.writeFileSync(FILE, JSON.stringify(st, null, 1)); } catch { } };
   const firstErr = {};                         // sid -> first time an outage error was seen (cleared after 5 quiet minutes)
@@ -71,11 +78,53 @@ module.exports = function createFallback(ctx) {
     });
   }
 
+  // ---- limit fallback ----
+  const LIM_STALE = 15 * 60e3 * K, limNote = {};
+  const fam = id => String(id || '').replace(/^claude-/i, '').split(/[-_.\s]/)[0].toLowerCase();
+  const limLog = (key, m) => { if (limNote[key] !== m) { limNote[key] = m; log(m); } };      // one line per change, not per tick
+  const modelIs = (s, id) => fam(id) && String(s.model || '').toLowerCase().includes(fam(id));
+  async function limitTick(snap, now) {
+    const map = conf.limitFallback; if (!map || typeof map !== 'object' || !ctx.getLimits) return;
+    const u = ctx.getLimits(); if (!u || !Array.isArray(u.limits) || !u.limits.length || !(now - (u.at || 0) < LIM_STALE)) return;
+    const all = u.limits.find(l => l.kind === 'weekly_all');
+    for (const [name, c] of Object.entries(map)) {
+      if (!c || !c.from || !c.to) continue;
+      const s = ((snap.sessions) || []).find(x => x.name === name && eligible(x)); if (!s || st.active[s.sid]) continue;
+      const scoped = u.limits.find(l => l.kind === 'weekly_scoped' && String(l.label || '').toLowerCase().includes(fam(c.from)));
+      if (!scoped) continue;
+      const e = st.limit[name];
+      const safe = async () => {
+        if (s.health === 'working' || s.health === 'waiting') return false;
+        if (ctx.dialogOn && await ctx.dialogOn(s.sid)) { limLog('dlg' + name, `LIMIT-FALLBACK ${name}: a dialog is on screen, needs Kevin`); return false; }
+        limNote['dlg' + name] = null; return true;
+      };
+      if (!e) {
+        if (!modelIs(s, c.from) || !(scoped.used >= 100)) { limNote['all' + name] = null; continue; }
+        if (all && all.used >= 100) { limLog('all' + name, `LIMIT-FALLBACK ${name}: ${scoped.label} and all models are at 100%, ${c.to} would be blocked too: not switched`); continue; }
+        if (!(await safe())) continue;
+        const r = await switchModel(s.sid, c.to);
+        if (r && r.ok === false) { limLog('sw' + name, `LIMIT-FALLBACK ${name}: not switched yet (${r.err})`); continue; }
+        limNote['sw' + name] = null; st.limit[name] = { sid: s.sid, from: c.from, to: c.to, at: now, resetsAt: scoped.resetsAt || 0, label: scoped.label };
+        save(); log(`LIMIT-FALLBACK ${name}: ${c.from} → ${c.to} (${scoped.label} weekly limit ${Math.round(scoped.used)}%, resets ${scoped.resetsAt ? new Date(scoped.resetsAt).toISOString() : '?'})`);
+      } else {
+        // the snapshot lags a /model by a few ticks: close a fallback only after a 3 min grace
+        if (modelIs(s, c.from) && !modelIs(s, c.to) && now - e.at > 3 * 60e3 * K) { delete st.limit[name]; save(); log(`LIMIT-FALLBACK ${name}: already back on ${c.from}, fallback closed`); continue; }
+        if (!modelIs(s, c.to)) continue;
+        if (!(e.resetsAt && now > e.resetsAt && scoped.used < 100)) continue;
+        if (!(await safe())) continue;
+        const r = await switchModel(s.sid, c.from);
+        if (r && r.ok === false) { limLog('bk' + name, `LIMIT-FALLBACK ${name}: not switched back yet (${r.err})`); continue; }
+        limNote['bk' + name] = null; delete st.limit[name]; save(); log(`LIMIT-FALLBACK ${name}: limit reset, ${c.to} → ${c.from}`);
+      }
+    }
+  }
+
   let busy = false;
   async function tick() {
     if (!conf.enabled || busy) return; busy = true;
     try {
       const snap = ctx.getSnap(); if (!snap) return;
+      try { await limitTick(snap, Date.now()); } catch (e) { log('LIMIT-FALLBACK error: ' + e.message); }
       const ss = (snap.sessions || []).filter(eligible), now = Date.now();
       if (now - st.statusAt > STATUS_EVERY) { st.statusAt = now; st.incident = incidentOf(await statusPage()); }
       for (const s of ss) {
@@ -130,9 +179,9 @@ module.exports = function createFallback(ctx) {
 
   return {
     tick,
-    decorate(snap) { for (const s of (snap && snap.sessions) || []) if (st.active[s.sid]) s.fallback = st.active[s.sid]; },
+    decorate(snap) { for (const s of (snap && snap.sessions) || []) { if (st.active[s.sid]) s.fallback = st.active[s.sid]; else if (st.limit[s.name] && !s.onPeer) s.fallback = { from: st.limit[s.name].from, to: st.limit[s.name].to, at: st.limit[s.name].at, reason: 'limit' }; } },
     remap(from, to) { if (st.active[from]) { st.active[to] = st.active[from]; delete st.active[from]; save(); } },
-    modelFor(name) { return Object.values(st.active).some(a => a.name === name) ? conf.to : null; },   // a refresh during a fallback starts on Sonnet
+    modelFor(name) { if (st.limit[name]) return st.limit[name].to; return Object.values(st.active).some(a => a.name === name) ? conf.to : null; },   // a refresh during a fallback starts on Sonnet
     state: () => JSON.parse(JSON.stringify(st)),
   };
 };

@@ -1776,8 +1776,12 @@ function watchDuplicates(snap) {
 // model fallback (model-fallback.js): Opus outage → Sonnet, and back once Opus works for 10 minutes
 let fallback = null, fallbackAt = 0;
 function initFallback() {
-  const conf = require('./mesh-name').modelFallback || {};
+  const conf = { ...(require('./mesh-name').modelFallback || {}), limitFallback: require('./mesh-name').limitFallback };
   fallback = require('./model-fallback')({ userData: app.getPath('userData'), getSnap: () => lastSnap, sendToSession, alert: alertOwner,
+    getLimits: () => core.usage(),
+    dialogOn: sid => { const s = liveSession(sid); if (!s || !s.pane || s.owner) return false; if (paneChoice(s.pane)) return true;       // a pick-one list, or any confirm/accept prompt in the last lines
+      let out = ''; try { out = execFileSync(TMUX, ['capture-pane', '-p', '-t', s.pane], { timeout: 5000, env: TMUX_ENV }).toString(); } catch { return false; }
+      return /\(y\/n\)|\[y\/n\]|enter to confirm|esc to cancel|press enter to|upgrade|add (extra )?(usage|credits)|buy (extra )?(usage|credits)/i.test(out.split('\n').filter(l => l.trim()).slice(-12).join('\n')); },
     claudeBin: () => core.resolveClaude(), conf, log: line => { try { fs.appendFileSync(path.join(app.getPath('userData'), 'model-fallback.log'), new Date().toISOString() + ' ' + line + '\n'); } catch { } } });
 }
 function alertOwner(title, step) {

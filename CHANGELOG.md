@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-24 — Usage-limit fallback for named sessions
+- Optional `limitFallback` in `mesh.local.json`: a named session on `from` is moved to `to` (`/model <id>`, safe point only) when its own weekly model limit reaches 100%, and back after the reset. Never types anything else, does nothing while a dialog is on screen, skipped when "All models" is also at 100%. State in `model-fallback.json`, one log line each way. Outage fallback is unchanged.
+
 ## 2026-12-23 — Git file watchers no longer count as running jobs
 - Claude Code starts `git fsmonitor--daemon` helpers that live as long as the session. They were counted as background tasks, so a refresh was skipped again and again ("N child job(s) still running"), and after a forced refresh the old session stayed open beside the new one. They are now treated as helpers, so the old session closes once its real jobs have finished.
 
