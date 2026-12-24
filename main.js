@@ -142,7 +142,7 @@ function createWindow() {
 // display change (e.g. the mini's screen switched to 2560×1440 while the window was bigger or further right)
 const BOUNDS_F = () => path.join(app.getPath('userData'), 'window-bounds.json');
 function loadBounds() { try { return JSON.parse(fs.readFileSync(BOUNDS_F(), 'utf8')); } catch { return null; } }
-function saveBounds() { if (win && !win.isFullScreen() && !win.isMaximized()) try { fs.writeFileSync(BOUNDS_F(), JSON.stringify(win.getBounds())); } catch { } }
+function saveBounds() { if (win && !win.isFullScreen() && !win.isMaximized()) try { SJ.writeAtomic(BOUNDS_F(), JSON.stringify(win.getBounds())); } catch { } }
 function keepOnScreen(want) {
   if (!win || win.isFullScreen()) return;
   const b = want || win.getBounds(), wa = screen.getDisplayMatching(b).workArea;
@@ -748,13 +748,15 @@ ipcMain.handle('notify', (_e, title, body) => { new Notification({ title, body, 
 ipcMain.handle('open:path', (_e, p) => shell.openPath(p));
 // bubble colour chosen per session (renderer/organism.js ORB_PAL keys c1…c5); null = automatic (by model)
 const COLORS_FILE = path.join(app.getPath('userData'), 'colors.json');
-let sessionColors = {}; try { sessionColors = JSON.parse(fs.readFileSync(COLORS_FILE, 'utf8')) || {}; } catch { }
+const SJ = require('./safe-json');
+const loadMap = f => { const m = SJ.readMap(f); if (m && m.bad) { try { fs.appendFileSync(path.join(app.getPath('userData'), 'update.log'), `${new Date().toISOString()} WARN ${path.basename(f)} cannot be read (${m.bad}); kept as ${path.basename(f)}.unreadable\n`); } catch { } return {}; } return m || {}; };
+let sessionColors = loadMap(COLORS_FILE);
 const baseSid = sid => String(sid || '').replace(/^peer:/, '');
 function paintSessions(list) { for (const s of list || []) { const c = sessionColors[baseSid(s.remoteSid || s.sid)]; if (c) s.color = c; } }
 ipcMain.handle('color:set', (_e, sid, key) => {
   sid = baseSid(sid); if (!sid) return false;
   if (key && /^c[1-5]$/.test(key)) sessionColors[sid] = key; else delete sessionColors[sid];
-  try { fs.writeFileSync(COLORS_FILE, JSON.stringify(sessionColors)); } catch { }
+  try { SJ.writeAtomic(COLORS_FILE, JSON.stringify(sessionColors)); } catch { }
   return true;
 });
 // session groups (sidebar headers + Doctor-Strange portals on the mesh, renderer/portal.js):
@@ -762,8 +764,8 @@ ipcMain.handle('color:set', (_e, sid, key) => {
 const GROUPS_FILE = path.join(app.getPath('userData'), 'groups.json');
 aliases.setFile(path.join(app.getPath('userData'), 'aliases.json'));   // optional: aliases added or dropped without a restart
 let sessionGroups = { groups: {}, members: {} };
-try { sessionGroups = { ...sessionGroups, ...JSON.parse(fs.readFileSync(GROUPS_FILE, 'utf8')) }; } catch { }
-const saveGroups = () => { try { fs.writeFileSync(GROUPS_FILE, JSON.stringify(sessionGroups)); } catch { } };
+{ const g = loadMap(GROUPS_FILE); sessionGroups = { groups: SJ.isMap(g.groups) ? g.groups : {}, members: SJ.isMap(g.members) ? g.members : {} }; }
+const saveGroups = () => { try { SJ.writeAtomic(GROUPS_FILE, JSON.stringify(sessionGroups)); } catch { } };
 function groupSessions(snapshot) {
   require('./crew-view').annotate(snapshot);   // crew teammates per session (header chips)
   for (const s of snapshot.sessions || []) { const g = sessionGroups.members[baseSid(s.remoteSid || s.sid)]; if (g && sessionGroups.groups[g]) s.group = g; }
@@ -815,7 +817,7 @@ const MESH_ITEMS = [
   ['mNova', 'Finish flare'], null, ['mSigil', 'Group portal sigils'], ['mSparks', 'Group portal sparks'], ['mProbe', 'Probe droid'], ['mCuss', 'Probe swears (off = clean language)'], null, ['mBlackHole', 'Black hole'], ['mEndurance', 'Endurance station'],
 ];
 const WINDOW_MESH = [['mOrbitLines', 'Orbit lines'], ['mLinks', 'Lines to the mother star'], ['mSpinBand', 'Orbit control disk'], ['mCine', 'Screen saver after 3 min idle']];
-let uiHidden = {}; try { uiHidden = JSON.parse(fs.readFileSync(UI_FILE, 'utf8')) || {}; } catch { }
+let uiHidden = loadMap(UI_FILE);
 if (!('mCine' in uiHidden)) uiHidden.mCine = true;                               // screen saver: off unless ticked in View ▸ Mesh (2026-11-20 cleanup)
 // Team use: features that need a team's own setup on this Mac appear only where it exists (local/ add-ons, below), and
 // the header can carry the team's name (<userData>/team.json). An optional guide link comes from mesh.local.json guideUrl.
@@ -824,10 +826,10 @@ const FEATURES = {
   calendar: fs.existsSync(path.join(os.homedir(), '.config', 'gws_shim', 'token.json')),                    // Google app registration
 };
 const TEAM_FILE = path.join(app.getPath('userData'), 'team.json');
-let team = {}; try { team = JSON.parse(fs.readFileSync(TEAM_FILE, 'utf8')) || {}; } catch { }
+let team = loadMap(TEAM_FILE);
 ipcMain.handle('features', () => FEATURES);
 ipcMain.handle('team:get', () => team);
-ipcMain.handle('team:set', (_e, name) => { team = { name: String(name || '').trim().slice(0, 40) }; try { fs.writeFileSync(TEAM_FILE, JSON.stringify(team)); } catch { } return team; });
+ipcMain.handle('team:set', (_e, name) => { team = { name: String(name || '').trim().slice(0, 40) }; try { SJ.writeAtomic(TEAM_FILE, JSON.stringify(team)); } catch { } return team; });
 // Help ▸ Mesh Manual: every object (pictured by the app's own renderer) and how to use the app (renderer/manual.html)
 let manualWin = null;
 function openManual() {
@@ -850,18 +852,18 @@ function buildMenu() {
       : lv.length ? [{ label: 'Live', submenu: lv.map(p => ({ label: p.title, type: 'checkbox', checked: !!p.shown, click: () => dockCmd({ op: 'toggle', id: p.id }) })) }] : [])(dockPanels.filter(p => p.group === 'live')),
     { label: 'Reset Panel Layout', click: () => dockCmd({ op: 'reset' }) }, { type: 'separator' }] : [];
   const show = UI_ITEMS.filter(it => !(docked && it && (it[0] === 'side' || it[0] === 'panel'))).map(it => it ? { label: it[1], type: 'checkbox', checked: !uiHidden[it[0]], click: m => {
-    uiHidden[it[0]] = !m.checked; try { fs.writeFileSync(UI_FILE, JSON.stringify(uiHidden)); } catch { }
+    uiHidden[it[0]] = !m.checked; try { SJ.writeAtomic(UI_FILE, JSON.stringify(uiHidden)); } catch { }
     win && win.webContents.send('ui:hidden', uiHidden);
   } } : { type: 'separator' });
   const meshShow = MESH_ITEMS.map(it => it ? { label: it[1], type: 'checkbox', checked: !uiHidden[it[0]], click: m => {
-    uiHidden[it[0]] = !m.checked; try { fs.writeFileSync(UI_FILE, JSON.stringify(uiHidden)); } catch { }
+    uiHidden[it[0]] = !m.checked; try { SJ.writeAtomic(UI_FILE, JSON.stringify(uiHidden)); } catch { }
     win && win.webContents.send('ui:hidden', uiHidden); buildMenu();     // (Link strands also sits in the Window menu)
   } } : { type: 'separator' });
-  meshShow.push({ type: 'separator' }, { label: 'Show all mesh features', click: () => { for (const it of MESH_ITEMS) if (it) delete uiHidden[it[0]]; try { fs.writeFileSync(UI_FILE, JSON.stringify(uiHidden)); } catch { } win && win.webContents.send('ui:hidden', uiHidden); buildMenu(); } });
+  meshShow.push({ type: 'separator' }, { label: 'Show all mesh features', click: () => { for (const it of MESH_ITEMS) if (it) delete uiHidden[it[0]]; try { SJ.writeAtomic(UI_FILE, JSON.stringify(uiHidden)); } catch { } win && win.webContents.send('ui:hidden', uiHidden); buildMenu(); } });
   { const N = String(MESH.chatThemeName || 'Chat');
     meshShow.push({ label: 'Theme', submenu: [['default', 'Default'], ['light', N + ' Light'], ['dark', N + ' Dark'], ['system', N + ' (Match System)']].map(([v, label]) => ({ label, type: 'radio', checked: chatThemeMode === v,
       click: () => { setThemeMode(v, null); } })) }); }
-  show.push({ type: 'separator' }, { label: 'Show everything', click: () => { uiHidden = {}; try { fs.writeFileSync(UI_FILE, '{}'); } catch { } win && win.webContents.send('ui:hidden', uiHidden); buildMenu(); } });
+  show.push({ type: 'separator' }, { label: 'Show everything', click: () => { uiHidden = {}; try { SJ.writeAtomic(UI_FILE, '{}'); } catch { } win && win.webContents.send('ui:hidden', uiHidden); buildMenu(); } });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: app.name, submenu: [{ role: 'about' }, { type: 'separator' }, { label: 'Set Team Name…', click: () => win && win.webContents.send('team:edit') }, { label: 'Session Refresh…', click: () => win && win.webContents.send('refresh:open') }, { type: 'separator' },
       { role: 'services' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' },
@@ -884,12 +886,12 @@ function buildMenu() {
     // disk = the dashed spin band (the ring still spins when it's hidden)
     { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, ...panelItems, { label: 'Show', enabled: false }, ...show,
       { type: 'separator' }, ...WINDOW_MESH.map(([k, label]) => ({ label, type: 'checkbox', checked: !uiHidden[k], click: m => {
-        uiHidden[k] = !m.checked; try { fs.writeFileSync(UI_FILE, JSON.stringify(uiHidden)); } catch { }
+        uiHidden[k] = !m.checked; try { SJ.writeAtomic(UI_FILE, JSON.stringify(uiHidden)); } catch { }
         win && win.webContents.send('ui:hidden', uiHidden); buildMenu();
       } })),
       { label: 'Reset sizes & positions', click: () => win && win.webContents.send('mesh:resetLayout') },
       { type: 'separator' }, { label: 'Reopen last sessions without asking', type: 'checkbox', checked: !uiHidden.askRestore, click: m => {
-        uiHidden.askRestore = !m.checked; try { fs.writeFileSync(UI_FILE, JSON.stringify(uiHidden)); } catch { } } }, { type: 'separator' }, { role: 'front' }] },
+        uiHidden.askRestore = !m.checked; try { SJ.writeAtomic(UI_FILE, JSON.stringify(uiHidden)); } catch { } } }, { type: 'separator' }, { role: 'front' }] },
     { role: 'help', submenu: [{ label: APP_NAME + ' Manual', accelerator: 'CmdOrCtrl+Shift+/', click: openManual }, { type: 'separator' },
       ...(MESH.guideUrl ? [{ label: APP_NAME + ' guide', click: () => shell.openExternal(MESH.guideUrl) }] : [])] },
   ]));
@@ -1237,7 +1239,7 @@ ipcMain.handle('ui:hidden', () => uiHidden);
 ipcMain.handle('ui:setHidden', (_e, key, hide) => {
   if (!UI_ITEMS.some(it => it && it[0] === key)) return uiHidden;
   if (hide) uiHidden[key] = true; else delete uiHidden[key];
-  try { fs.writeFileSync(UI_FILE, JSON.stringify(uiHidden)); } catch { }
+  try { SJ.writeAtomic(UI_FILE, JSON.stringify(uiHidden)); } catch { }
   win && win.webContents.send('ui:hidden', uiHidden); buildMenu(); return uiHidden;
 });
 ipcMain.handle('vnc:open', (_e, host) => /^[\w.-]+$/.test(String(host || '')) ? shell.openExternal('vnc://' + host) : false);
@@ -1661,7 +1663,7 @@ ipcMain.on('update:rollback', () => updater.rollback());
 ipcMain.handle('update:info', () => updater.info());
 ipcMain.handle('pty:adopted', (_e, id) => { const p = ptys.get(id); if (p && p.hold) { for (const [d, s] of p.hold) win && win.webContents.send('pty:data', id, d, s); p.hold = null; } });
 let restorePending = null, restoreAnswered = false, quitting = false, lastSaved = '';
-function readLastSessions() { try { const d = JSON.parse(fs.readFileSync(LAST_FILE(), 'utf8')); return Array.isArray(d.sessions) ? d : null; } catch { return null; } }
+function readLastSessions() { const d = SJ.readMap(LAST_FILE()); return d && !d.bad && Array.isArray(d.sessions) ? d : null; }
 function recordSessions(snap) {
   if (quitting || !restoreAnswered) return;
   // (tmux sessions too: they outlive the app, but not a reboot)
@@ -1669,7 +1671,7 @@ function recordSessions(snap) {
   const list = snap.sessions.filter(s => (s.owner || meshPanes.has(s.pane)) && !s.headless).map(s => ({ sid: s.sid, cwd: s.cwd, name: s.name, model: s.model || '', ...(s.kind === 'hermes' ? { kind: 'hermes' } : {}) }));
   const shells = [...ptys.values()].filter(p => p.kind !== 'claude').map(p => ({ cwd: p.cwd, title: p.title }));
   const key = JSON.stringify([list, shells]); if (key === lastSaved) return; lastSaved = key;
-  try { fs.writeFileSync(LAST_FILE(), JSON.stringify({ at: Date.now(), sessions: list, shells })); } catch { }
+  try { SJ.writeAtomic(LAST_FILE(), JSON.stringify({ at: Date.now(), sessions: list, shells })); } catch { }
 }
 // 2026-10-28: by default the sessions are reopened without asking (Window ▸ Reopen last sessions without asking);
 // untick it and the launch asks first, as it used to
@@ -1730,7 +1732,7 @@ const chatWins = new Map();            // 'sessions' | 'room:<sid>' → BrowserW
 const CW_F = () => path.join(app.getPath('userData'), 'chat-windows.json');
 let cwBounds = null, cwSaveT = null;
 const cwLoad = () => { if (!cwBounds) { try { cwBounds = JSON.parse(fs.readFileSync(CW_F(), 'utf8')) || {}; } catch { cwBounds = {}; } } return cwBounds; };
-const cwSave = () => { clearTimeout(cwSaveT); cwSaveT = setTimeout(() => { try { fs.writeFileSync(CW_F(), JSON.stringify(cwBounds || {})); } catch { } }, 400); };
+const cwSave = () => { clearTimeout(cwSaveT); cwSaveT = setTimeout(() => { try { SJ.writeAtomic(CW_F(), JSON.stringify(cwBounds || {})); } catch { } }, 400); };
 const cwKeys = () => [...chatWins.keys()];
 const cwTell = () => { if (win && !win.isDestroyed()) win.webContents.send('chatwin:state', cwKeys()); };
 function cwFit(b) {   // a saved or dropped spot, kept on a screen
@@ -1927,7 +1929,7 @@ function initRefresh() {
     modelFor: name => fallback && fallback.modelFor(name),
     remap: (from, to) => {                                     // colour and group follow the session; the window moves its orbit (prevSid)
       if (fallback) fallback.remap(from, to);
-      if (sessionColors[from]) { sessionColors[to] = sessionColors[from]; try { fs.writeFileSync(COLORS_FILE, JSON.stringify(sessionColors)); } catch { } }
+      if (sessionColors[from]) { sessionColors[to] = sessionColors[from]; try { SJ.writeAtomic(COLORS_FILE, JSON.stringify(sessionColors)); } catch { } }
       if (sessionGroups.members[from]) { sessionGroups.members[to] = sessionGroups.members[from]; delete sessionGroups.members[from]; saveGroups(); }
     },
   });

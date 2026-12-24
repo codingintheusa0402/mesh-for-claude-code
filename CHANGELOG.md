@@ -2,6 +2,13 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-25 — Settings survive a kill and a bad edit; odd requests get a clear answer
+- Settings files (pairing token, sessions to reopen, model fallback, colours, groups, view, team, windows) are written to a second file and renamed: a kill in the middle leaves the last good one. One that cannot be read (cut, empty, wrong type) is kept as `<file>.unreadable`; before, the next save wrote the defaults over it.
+- A damaged `session-refresh.json` or `local/session-refresh.json` holds every refresh, with one alert. Before, it meant "nothing is excluded".
+- A parked session that runs again (opened from History or by a start script) leaves the parked list. Its old entry could later open an old copy next to the real session.
+- Phone server: long Korean and emoji text arrives whole (it broke at 64 KB borders), a request that is too big gets a clear "too big" instead of a cut connection, a `null` body is no longer an error 500, an upload without real content is refused, and a conversion without a session id starts nothing.
+- QA: `node qa/settings-damage.test.js`, `node qa/atomic-settings.test.js`, `node qa/phone-body.test.js`, `node qa/refresh-size.test.js`.
+
 ## 2026-12-25 — Phone: your message arrives alone, in order, and is never lost
 - The phone's message box typed raw keys into the session. With another sender at the same second both texts became one prompt, and with a question on the screen the Enter picked the highlighted answer. It now uses the same guarded send as the Mac's room. A number still answers an open question.
 - Quick messages in a row arrive in the order you sent them (on the Mac too; six came out 1, 6, 2, 3, 4, 5). Yours never wait behind an automated one.
