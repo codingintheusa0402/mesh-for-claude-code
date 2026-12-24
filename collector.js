@@ -501,6 +501,7 @@ print(json.dumps(out))`;
         cpu: p.cpu || 0, rssMb: Math.round((p.rss || 0) / 1024), etime: p.etime || '',
         startedAt: j.startedAt, version: j.version, remote: !!j.bridgeSessionId,
         model, family: fam, ctx: s.lastCtx, ctxMax: (s.hermes && s.ctxMax) || ctxWindow(model),
+        modelAt: s.lastAssistantAt || 0,   // when the answer that `model` comes from was written: a /model typed after it does not show yet
         totalUsd: s.total.usd, todayUsd: s.today.usd, totalTok: s.total.in + s.total.out + s.total.cr + s.total.cw, todayTok: s.today.tok, tokHr, tokIn: s.total.in, tokOut: s.total.out,
         tokCacheRead: s.total.cr, tokCacheWrite: s.total.cw,
         byModel: s.byModel, tps, lastSpeed: s.lastSpeed, usdHr, turns: s.turns,
