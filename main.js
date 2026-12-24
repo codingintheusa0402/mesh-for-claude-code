@@ -682,16 +682,20 @@ const paneUnlock = p => { if (typeof p === 'string') try { fs.rmSync(p, { recurs
 // The same text to the same session while it is still on its way is sent once; every caller gets that send's answer
 // (a double tap on the phone, a Retry while the first try still ran). opts.id: a caller's own message id, remembered
 // for an hour, so a retry after a timeout can't send it twice.
-const sendsInFlight = new Map(), sentIds = new Map();
+const sendsInFlight = new Map(), sentIds = new Map(), sendChains = new Map();
 // opts.human: typed by you (the room on the other Mac, the phone: /api/send). Every other caller is automation, so the
 // prompt is logged as automatic and the room shows it as a notice, not as your message (auto-prompts.js).
 async function sendToSession(sid, text, opts = {}) {
   const s = liveSession(sid); if (!s) return { ok: false, err: 'session is not running' };
   const idKey = opts.id ? sid + '\0' + String(opts.id).slice(0, 200) : null, k = sid + '\0' + text;
   if (idKey && sentIds.has(idKey)) return sentIds.get(idKey).p;
-  if (sendsInFlight.has(k)) return sendsInFlight.get(k);
+  if (!opts.id && sendsInFlight.has(k)) return sendsInFlight.get(k);   // callers with their own id are deduped by that id: the same words under two ids are two messages
   if (!opts.human) require('./auto-prompts').log(text, opts.by || 'Mesh');
-  const p = sendOnce(s, text, opts).catch(e => ({ ok: false, err: String((e && e.message) || e) }));
+  // what you type arrives in the order you sent it (the lock alone is taken by polling: six quick sends came out 1, 6, 2, 3, 4, 5).
+  // Automation does not queue here: it may wait two minutes for a half-typed message of yours, and nothing of yours waits behind it.
+  const ck = opts.human ? sendKey(s) : null, prev = (ck && sendChains.get(ck)) || null, one = () => sendOnce(prev ? liveSession(sid) || s : s, text, opts);
+  const p = (prev ? prev.then(one) : one()).catch(e => ({ ok: false, err: String((e && e.message) || e) }));
+  if (ck) { sendChains.set(ck, p); p.then(() => { if (sendChains.get(ck) === p) sendChains.delete(ck); }); }
   sendsInFlight.set(k, p); p.then(() => sendsInFlight.delete(k));
   if (idKey) { sentIds.set(idKey, { p, at: Date.now() }); for (const [i, v] of sentIds) if (Date.now() - v.at > 3600e3 || sentIds.size > 500) sentIds.delete(i); else break; }
   return p;

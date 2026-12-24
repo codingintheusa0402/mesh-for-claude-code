@@ -141,6 +141,19 @@ function bigText(N = 6000) {
     p = pane(); await ready(p); snap(p);
     const [i1, i2] = [await api.sendToSession(p.sid, 'with an id', { human: true, id: 'm-1' }), await api.sendToSession(p.sid, 'with an id', { human: true, id: 'm-1' })];
     check('a retry with the same message id after it went through: not sent again', i1.ok !== false && i2.ok !== false && submits(p).length === 1, { i1, i2, got: submits(p) });
+
+    p = pane(); await ready(p); snap(p); let mixed = 0; const all = [];
+    for (let k = 0; k < 3; k++) { const m = [1, 2, 3, 4, 5, 6].map(i => `round ${k} message ${i}`); all.push(...m); await Promise.all(m.map(t => api.sendToSession(p.sid, t, { human: true }))); }
+    check('six quick messages of yours arrive in the order you sent them (3 rounds)', JSON.stringify(submits(p)) === JSON.stringify(all), { got: submits(p) });
+
+    p = pane(['--draft', 'half typed by a person']); await ready(p); snap(p);
+    const auto = api.sendToSession(p.sid, 'an automated line that waits for the box', {}); await sleep(600);
+    const tq = Date.now(), yours = await api.sendToSession(p.sid, 'your own message', { human: true }), took = Date.now() - tq; await auto;
+    check('your message does not wait behind an automated one that waits for your half-typed text', yours.ok !== false && took < 30000 && JSON.stringify(submits(p)) === JSON.stringify(['your own message', 'an automated line that waits for the box']), { took, got: submits(p) });
+
+    p = pane(); await ready(p); snap(p);
+    await Promise.all([api.sendToSession(p.sid, 'ok', { human: true, id: 'a-1' }), api.sendToSession(p.sid, 'ok', { human: true, id: 'a-2' }), api.sendToSession(p.sid, 'ok', { human: true, id: 'a-2' })]);
+    check('the same words under two message ids are two messages, under one id they are one', submits(p).length === 2, { got: submits(p) });
   } finally {
     tm('kill-server');
     try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { }

@@ -47,6 +47,7 @@ const ALIAS = require('./session-alias');   // one session, several names: a ren
 
 const HOME = os.homedir();
 const GUARD = require('./refresh-guard');   // protected sessions: the signals that say "do not replace it now"
+const TR = require('./transcript-read'), B_TOOL = Buffer.from('"tool_use"'), B_REPLY = Buffer.from('"type":"assistant"');   // transcripts are read in pieces, never whole
 // a team's own settings (gitignored): paths, per-session defaults, extra handoff/verification rules for named projects
 let LOCAL = {}; try { LOCAL = JSON.parse(fs.readFileSync(path.join(__dirname, 'local', 'session-refresh.json'), 'utf8')); } catch { }
 const tilde = p => String(p).replace(/^~(?=\/|$)/, HOME);
@@ -101,7 +102,7 @@ const TEMPLATE = `# HANDOFF: <session name>  (updated <date time>)
 // "cwd" (the new generation starts in this folder, so its project CLAUDE.md loads), "verifyFiles" (3 verification questions are
 // written from these files; on a miss the session is told to re-read them, then the refresh fails and the owner is alerted).
 // re-read on every use (2026-11-25), so prompt edits apply without a restart
-const NAME_MAPS = ['sessions', 'model', 'ctxCapFor', 'launchArgs', 'timeFor', 'last', 'tok', 'parked', 'idleSkip', 'flushSkip', 'busyLogged', 'compactAt', 'floorWarned', 'bothKept', 'unparkFails'];   // { session name: value } settings and state
+const NAME_MAPS = ['sessions', 'model', 'ctxCapFor', 'launchArgs', 'timeFor', 'last', 'tok', 'parked', 'idleSkip', 'flushSkip', 'busyLogged', 'compactAt', 'floorWarned', 'compactTry', 'bothKept', 'unparkFails'];   // { session name: value } settings and state
 const LOCAL_NOW = () => { try { const L = JSON.parse(fs.readFileSync(path.join(__dirname, 'local', 'session-refresh.json'), 'utf8')); ALIAS.rekey(L, NAME_MAPS); return L; } catch { return LOCAL; } };
 // Working hours (2026-11-27): local/session-refresh.json "busyHours": [{ "match": "^Name", "schedule": "~/path/mode.json" | { ... },
 // "note": ["cmd", "arg", "{text}"] }]. schedule = { enabled, start "HH:MM", end "HH:MM", days [Mon=0..Sun=6], tz } (a file path
@@ -151,10 +152,8 @@ function rulebookOf(text) {
 // which of these files the session read IN FULL since a time (Read without offset/limit, or limit past the end; or cat in Bash)
 function unreadOf(transcript, files, since) {
   const want = new Map(files.map(f => [real(f), f])), seen = new Set();
-  let lines = []; try { lines = fs.readFileSync(transcript, 'utf8').split('\n'); } catch { }
+  const lines = []; try { TR.linesSince(transcript, since, B_TOOL, l => lines.push(l)); } catch { }
   for (const l of lines) {
-    if (!l.includes('"tool_use"')) continue;
-    const t = /"timestamp":"([^"]+)"/.exec(l); if (!t || Date.parse(t[1]) < since) continue;
     let c = []; try { c = JSON.parse(l).message.content || []; } catch { }
     for (const b of c) {
       if (b.type !== 'tool_use' || !b.input) continue;
@@ -205,6 +204,8 @@ function createRefresh(ctx) {
     idleHours: LOCAL.idleHours || 48, noPark: LOCAL.noPark || [], parked: {} };
   try { const j = JSON.parse(fs.readFileSync(FILE, 'utf8')); cfg = { ...cfg, ...j, sessions: { ...cfg.sessions, ...(j.sessions || {}) }, notBefore: { ...cfg.notBefore, ...(j.notBefore || {}) }, reportOn: cfg.reportOn,
     model: { ...cfg.model, ...(j.model || {}) }, ctxCapFor: { ...cfg.ctxCapFor, ...(j.ctxCapFor || {}) }, launchArgs: { ...cfg.launchArgs, ...(j.launchArgs || {}) }, timeFor: { ...cfg.timeFor, ...(j.timeFor || {}) }, noPark: cfg.noPark }; } catch { }
+  // startCtx was noted three hours after a refresh until 2026-12-25, so a busy session "started" at 250K instead of 95K and was not refreshed at its cap: values that cannot be a start are dropped once
+  if (!cfg.sizeFix) { for (const l of Object.values(cfg.last || {})) if (l && l.startCtx > 150e3) delete l.startCtx; cfg.sizeFix = 1; }
   let aliasVer = ALIAS.version(); ALIAS.rekey(cfg, NAME_MAPS);   // a renamed session (session-alias.js) keeps what was stored under its older name
   // launchArgs[name] (2026-11-25): extra claude flags for one session on every refresh/unpark, e.g. "--strict-mcp-config --mcp-config ~/x.json"
   // (no MCP servers, claude.ai connectors included). Only plain flags and paths: anything with quotes or shell characters is ignored.
@@ -214,7 +215,7 @@ function createRefresh(ctx) {
   const MACHINE = os.hostname().split('.')[0];
   let linIdx = new Map(), linAt = 0;
   const lineageOf = sid => { if (Date.now() - linAt > 60e3) { linIdx = LINEAGE.index(FALLBACK); linAt = Date.now(); } return linIdx.get(sid) || null; };
-  const save = () => { try { fs.writeFileSync(FILE, JSON.stringify(cfg, null, 1)); } catch { } };
+  const save = () => { try { fs.writeFileSync(FILE + '.tmp', JSON.stringify(cfg, null, 1)); fs.renameSync(FILE + '.tmp', FILE); } catch { } };   // never left half written
   let running = null;
   // crash safety (2026-11-08): every step of a running refresh is journaled; after a crash/restart the run is rolled back
   // (before "continue": the new session is closed, the old one kept) or finished (after it: move + close the old one)
@@ -406,7 +407,8 @@ function createRefresh(ctx) {
   //  tmux: other panes in the session's folder running something that isn't a shell, an agent or a viewer.
   // fsmonitor--daemon (2026-12-23): the git file watcher Claude Code starts itself. It lives as long as the session, so it is never a job to wait for.
   const HELPER = /(^|\/)(caffeinate|uvx?|npx|npm exec)\b|mcp|rea-agents|\bnode\b.*\.bin\/rea\b|\bfsmonitor--daemon\b/i;
-  function jobsOf(s) {
+  const jobsOf = s => oneLook(() => jobsNow(s));
+  function jobsNow(s) {
     const out = [];
     if (s.kind === 'hermes') {
       let procs = []; try { procs = JSON.parse(fs.readFileSync(path.join(HOME, '.hermes', 'processes.json'), 'utf8')); } catch { }
@@ -424,7 +426,7 @@ function createRefresh(ctx) {
       }
     }
     const mine = new Set(local().map(x => x.pane).filter(Boolean));
-    const rows = (ctx.tmux(['list-panes', '-a', '-F', '#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}']) || '').split('\n');
+    const rows = (once('panes', () => ctx.tmux(['list-panes', '-a', '-F', '#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}'])) || '').split('\n');
     for (const r of rows) {
       const [id, pid, cmd, cwd] = r.split('\t'); if (!id || mine.has(id) || !s.cwd || path.resolve(cwd || '/') !== path.resolve(s.cwd)) continue;
       if (/^-?(zsh|bash|sh|fish|login|claude|hermes|tail|less|more|top|htop|watch|man|vim?|nano)$/.test(cmd || '')) continue;
@@ -443,12 +445,7 @@ function createRefresh(ctx) {
   function loopInfo(s) {
     if (s.kind === 'hermes') return null;
     const f = ctx.findTranscript(s.sid); if (!f) return null;
-    let last = null, at = 0; try {
-      for (const l of fs.readFileSync(f, 'utf8').split('\n')) {
-        if (!l.includes('"ScheduleWakeup"')) continue;
-        try { const j = JSON.parse(l); for (const b of j.message.content || []) if (b.type === 'tool_use' && b.name === 'ScheduleWakeup') { last = b.input || null; at = Date.parse(j.timestamp) || 0; } } catch { }
-      }
-    } catch { }
+    let last = null, at = 0; try { ({ last, at } = TR.lastWakeup(f)); } catch { }
     if (!last || last.stop || !last.prompt) return null;
     const next = at + (+last.delaySeconds || 0) * 1000;
     // only a live /loop is carried over: a one-off wakeup, or a loop whose tick is long overdue (it stopped), is not
@@ -489,11 +486,7 @@ function createRefresh(ctx) {
     }
     const f = ctx.findTranscript(sid); if (!f) return '';
     let out = ''; try {
-      for (const l of fs.readFileSync(f, 'utf8').split('\n')) {
-        if (!l.includes('"type":"assistant"')) continue;
-        const m = /"timestamp":"([^"]+)"/.exec(l); if (!m || Date.parse(m[1]) < since) continue;
-        try { for (const b of JSON.parse(l).message.content || []) if (b.type === 'text') out += b.text + '\n'; } catch { }
-      }
+      TR.linesSince(f, since, B_REPLY, l => { try { for (const b of JSON.parse(l).message.content || []) if (b.type === 'text') out += b.text + '\n'; } catch { } });
     } catch { }
     return out;
   }
@@ -630,7 +623,12 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
   // ps runs synchronously in the main process, so it always has a time limit: one that never returned froze the whole app
   // for hours (2026-12-10). SIGKILL, since the call only ends once the child is really gone.
   const PS = { timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 32e6 };
-  function psRows() {
+  // one answer (or one failure) for everything a single look asks: the list of all sessions asked some 40 times in a row. Every new look asks anew.
+  let look = null;
+  const oneLook = fn => { if (look) return fn(); look = {}; try { return fn(); } finally { look = null; } };
+  const once = (k, ask) => !look ? ask() : k in look ? look[k] : (look[k] = ask());
+  const psRows = () => once('ps', psAsk);
+  function psAsk() {
     try {
       const rows = String(execFileSync(process.env.MESH_QA_PS || '/bin/ps', ['-axo', 'pid=,ppid=,%cpu=,command='], PS)).split('\n').map(l => l.trim().split(/\s+/)).filter(r => r.length > 3).map(r => ({ pid: +r[0], ppid: +r[1], cpu: +r[2], cmd: r.slice(3).join(' ') }));
       return rows.length ? rows : null;
@@ -652,14 +650,12 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     if (kind === 'hermes') { const n = (await repliesSince('hermes', sid, since)).trim() ? 1 : 0; return { real: n, acts: n, err: '' }; }
     const f = ctx.findTranscript(sid); let real = 0, acts = 0, err = '', realAt = 0, errAt = 0; if (!f) return { real, acts, err };
     try {
-      for (const l of fs.readFileSync(f, 'utf8').split('\n')) {
-        if (!l.includes('"type":"assistant"')) continue;
-        const m = /"timestamp":"([^"]+)"/.exec(l), at = m ? Date.parse(m[1]) : 0; if (!at || at < since) continue;
-        let j; try { j = JSON.parse(l); } catch { continue; }
+      TR.linesSince(f, since, B_REPLY, (l, at) => {
+        let j; try { j = JSON.parse(l); } catch { return; }
         const msg = j.message || {}, c = Array.isArray(msg.content) ? msg.content : [];
         if (j.isApiErrorMessage || msg.model === '<synthetic>') { err = c.filter(b => b.type === 'text').map(b => b.text).join(' ').replace(/\s+/g, ' ').slice(0, 120) || 'error'; errAt = at; }
         else if (c.some(b => b.type === 'text' || b.type === 'tool_use')) { real++; realAt = at; if (c.some(b => b.type === 'tool_use')) acts++; }
-      }
+      });
     } catch { }
     return { real, acts, err: errAt && errAt >= realAt ? err : '' };
   }
@@ -905,7 +901,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     const moveTo = () => {
       step('move');
       cfg.alias[newSid] = cfg.alias[s.sid] || s.sid; cfg.prev[newSid] = s.sid;
-      cfg.last[name] = { at: Date.now(), from: s.sid, to: newSid, why, secs: Math.round((Date.now() - t0) / 1000), handoff: J.hand, checked: J.checked };
+      cfg.last[name] = { at: Date.now(), from: s.sid, to: newSid, why, secs: Math.round((Date.now() - t0) / 1000), handoff: J.hand, checked: J.checked, startCtx: J.start || undefined };
       try { const L = LINEAGE.record(FALLBACK, { name, machine: MACHINE, from: s.sid, to: newSid, why }); cfg.last[name].lid = L.lid; cfg.last[name].gen = L.gen; linAt = 0; } catch (e) { log(`WARN  ${name}: lineage not recorded: ${e.message}`); }
       save(); safe(name, 'moving its colour, group and fallback state', () => ctx.remap(s.sid, newSid)); safe(name, 'updating its keeper scripts', () => keepers(name, s.sid, newSid));
     };
@@ -1059,7 +1055,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
       // 5. the hand-over. Who gets the proven hand-over: protected sessions (or all, with proveFor "all"). Every other session
       //    is handed over exactly as before 2026-12-24: go-ahead, its loop re-armed 20 s later, then move, then the old one closed.
       const g5 = await guardNow(s, 'handover'); if (g5) return fail(g5.why + ' (seen just before the hand-over)', { held: true });   // the session as it is NOW, not as it was when the refresh started
-      J.hand = hand; J.checked = v.n;
+      J.hand = hand; J.checked = v.n; J.start = (live(newSid) || {}).ctx || 0;   // start: what the new session carries before it does anything (its rules and the handoff)
       const goText = 'Verified. You are now the live session: continue where the previous session left off.' + (rem.length ? ' First set again the reminders listed in section 5 of the handoff.' : '') + (ex.after ? ' ' + ex.after : '');
       if (!P) {
         step('continue');
@@ -1161,7 +1157,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
       for (let i = 0; i < 160; i++) {
         await sleep(15000);
         const f = ctx.findTranscript(sid); if (!f) continue;
-        let ok = false; try { ok = fs.readFileSync(f, 'utf8').split('\n').some(l => l.includes('"ScheduleWakeup"') && Date.parse((/"timestamp":"([^"]+)"/.exec(l) || [])[1] || 0) > since); } catch { }
+        let ok = false; try { ok = TR.lastWakeup(f).at > since; } catch { }
         if (ok) { log(`TICK  ${name}: the loop ran a tick and scheduled the next one`); if (matchAny(cfg.reportOn, name)) ctx.report(`[session refresh] ${name}: its loop ran its first tick in the new session and scheduled the next one.`); return; }
       }
       log(`TICK  ${name}: no loop tick within 40 minutes`);
@@ -1195,14 +1191,16 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
   }
   function overUse(s) {
     if (modeOf(s.name) !== 'nightly') return null;
-    const last = cfg.last[s.name]; if (last && Date.now() - last.at < 3 * 3600e3) return null;
+    const last = cfg.last[s.name];
+    // what a fresh session starts at is noted when it is handed over; if that did not work, at the first look within 15 minutes of it
+    if (last && last.to === s.sid && !last.startCtx && s.ctx && s.kind !== 'hermes' && Date.now() - last.at < 15 * 60e3) { last.startCtx = s.ctx; save(); }
+    if (last && Date.now() - last.at < 3 * 3600e3) return null;
     if (s.ctx && s.kind !== 'hermes') {                 // a set token count (every call re-reads the whole context), at most 60 % of the window
       const capFor = (LOCAL_NOW().ctxCapFor || {})[s.name] || cfg.ctxCapFor[s.name];   // live from the local file, so a new cap needs no restart
       const lim = (c => Math.min(c, s.ctxMax ? 0.6 * s.ctxMax : c))(capFor || cfg.ctxCap);
       const loopLim = Math.min(lim, capFor || cfg.loopCap);
-      // a fresh session starts at whatever its rulebook costs: remember that (first look after a refresh); when it is within
-      // half a cap of where it is now, another refresh can't bring it down and would only repeat every few hours: alert instead
-      if (last && last.to === s.sid && !last.startCtx) { last.startCtx = s.ctx; save(); }
+      // a fresh session starts at whatever its rulebook costs (startCtx); when that is within half a cap of where it is now,
+      // another refresh can't bring it down and would only repeat every few hours: alert instead
       const cap = s.ctx > lim ? lim : (s.ctx > loopLim && loopInfo(s)) ? loopLim : 0;
       if (cap && last && last.to === s.sid && last.startCtx && s.ctx - last.startCtx < cap / 2) {
         if ((cfg.floorWarned || (cfg.floorWarned = {}))[s.name] !== dayKey()) { cfg.floorWarned[s.name] = dayKey(); save();
@@ -1271,7 +1269,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
         if (nw || (P && j.newSid)) {
           if (P) { j.step = 'close'; journal(j); }                         // decided: another restart from here on does not ask for the proof again
           cfg.alias[j.newSid] = cfg.alias[j.oldSid] || j.oldSid; cfg.prev[j.newSid] = j.oldSid;
-          if (!(cfg.last[j.name] && cfg.last[j.name].to === j.newSid)) cfg.last[j.name] = { at: Date.now(), from: j.oldSid, to: j.newSid, why: 'finished after a restart', secs: 0, handoff: j.hand || canonical(j.name), checked: j.checked || 0 };
+          if (!(cfg.last[j.name] && cfg.last[j.name].to === j.newSid)) cfg.last[j.name] = { at: Date.now(), from: j.oldSid, to: j.newSid, why: 'finished after a restart', secs: 0, handoff: j.hand || canonical(j.name), checked: j.checked || 0, startCtx: j.start || undefined };
           save(); try { fs.unlinkSync(reqFile(j.name)); } catch { }
           try { LINEAGE.record(FALLBACK, { name: j.name, machine: MACHINE, from: j.oldSid, to: j.newSid, why: 'finished after a restart' }); linAt = 0; } catch { }
           safe(j.name, 'moving its colour, group and fallback state', () => ctx.remap(j.oldSid, j.newSid)); safe(j.name, 'updating its keeper scripts', () => keepers(j.name, j.oldSid, j.newSid));
@@ -1307,19 +1305,26 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     if ((cf.skip || []).some(p => { try { const re = new RegExp(p, 'i'); return ALIAS.any(s.name, n => re.test(n)); } catch { return false; } })) return null;
     const capFor = (LOCAL_NOW().ctxCapFor || {})[s.name] || cfg.ctxCapFor[s.name];
     const lim = Math.min(capFor || cfg.ctxCap, s.ctxMax ? 0.6 * s.ctxMax : Infinity), loopLim = Math.min(lim, capFor || cfg.loopCap);
-    const cap = s.ctx > lim ? lim : (s.ctx > loopLim && loopInfo(s)) ? loopLim : 0; if (!cap) return null;
+    const cap = s.ctx > lim ? lim : (s.ctx > loopLim && loopInfo(s)) ? loopLim : 0; if (!cap) { if ((cfg.compactTry || {})[s.name]) { delete cfg.compactTry[s.name]; save(); } return null; }
     const lu = s.lastUseAt || (s.sinceUse != null ? now - s.sinceUse * 1000 : 0); if (!lu || now - lu < 10 * 60e3) return null;
     const gap = Math.max(1, +cf.minGapMin || 180) * 60e3; if (now - ((cfg.compactAt || {})[s.name] || 0) < gap) return null;
     let why = null;
     if (modeOf(s.name) === 'exclude') why = 'excluded from refresh';
     else { const busy = busyOf(s.name, now); if (busy && !(busy.valve && s.ctxMax && s.ctx >= 0.9 * s.ctxMax)) why = 'inside its working hours until ' + busy.until; else why = blocker(s, false, true); }
     if (!why) return null;                                                    // the refresh can run: it wins
-    if (/middle of a turn|waiting for your input|typing in Mesh|input box is on sub-agent|loop ticks within|being resumed/.test(why)) return null;   // working now, or the box is not the main conversation's
+    if (/middle of a turn|waiting for your input|typing in Mesh|input box is on sub-agent|loop ticks within|being resumed|process list did not answer/.test(why)) return null;   // working now, the box is not the main conversation's, or a reason that passes by itself
     if (draftText(s)) return null;                                            // never over unsent text
+    const ct = cfg.compactTry || (cfg.compactTry = {}), was = ct[s.name], again = was && was.sid === s.sid && s.ctx > 0.7 * was.ctx;      // the last one did not make it smaller
+    if (again && was.n >= 3) {
+      if (!was.told) { was.told = now; save(); log(`STOP  ${s.name}: 3 compacts did not make it smaller (${Math.round(s.ctx / 1e3)}K), no more are tried`);
+        tell(s.name, 'compact', `${s.name} does not get smaller`, `Three /compact in a row changed nothing (${Math.round(s.ctx / 1e3)}K, cap ${Math.round(cap / 1e3)}K), and a refresh is not possible (${why}). Nothing more is tried until its context shrinks. Look at the session, or press "Refresh now" in its menu.`); }
+      return null;
+    }
+    ct[s.name] = { sid: s.sid, ctx: s.ctx, n: again ? was.n + 1 : 1 };
     (cfg.compactAt || (cfg.compactAt = {}))[s.name] = now; save();
     log(`COMPACT ${s.name}: ${Math.round(s.ctx / 1e3)}K over the ${Math.round(cap / 1e3)}K cap, refresh blocked (${why})`);
     const r = await ctx.sendToSession(s.sid, '/compact ' + String(cf.keep || KEEP_DEFAULT).replace(/\s+/g, ' ').trim());
-    if (r && r.ok === false) { delete cfg.compactAt[s.name]; save(); log(`WARN  ${s.name}: compact not sent (${r.err || 'send failed'})`); return null; }
+    if (r && r.ok === false) { delete cfg.compactAt[s.name]; if (was) ct[s.name] = was; else delete ct[s.name]; save(); log(`WARN  ${s.name}: compact not sent (${r.err || 'send failed'})`); return null; }
     return why;
   }
   // a remembered session is given up only after 10 looks in a row without it (one a minute); one look can miss a live one
@@ -1519,7 +1524,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
   return {
     settings: () => ({ enabled: cfg.enabled, time: cfg.time, sessions: cfg.sessions, notBefore: cfg.notBefore, last: cfg.last, running, log: LOG, fallback: FALLBACK,
       ctxCap: cfg.ctxCap, loopCap: cfg.loopCap, idleHours: cfg.idleHours, model: cfg.model, parked: Object.entries(cfg.parked || {}).map(([name, p]) => ({ name, at: p.at, idleH: p.idleH, handoff: p.handoff })),
-      list: local().filter(named).map(s => ({ sid: s.sid, name: s.name, kind: s.kind || 'claude', mode: modeOf(s.name), parent: s.parent || null, last: cfg.last[s.name] || null, ctx: s.ctxMax ? s.ctx / s.ctxMax : 0, ctxTok: s.ctx || 0, model: cfg.model[s.name] || null, cur: s.family || s.model || '', lineage: lineageOf(s.sid), why: blocker(s, false, false, false, 'show'), protected: !!protectOf(s.name), asks: !!(protectOf(s.name) || {}).probe, stuck: ((cfg.stuck || {})[s.sid] || {}).stopped ? cfg.stuck[s.sid].n : 0 })), alerts: ALERTS }),
+      list: oneLook(() => local().filter(named).map(s => ({ sid: s.sid, name: s.name, kind: s.kind || 'claude', mode: modeOf(s.name), parent: s.parent || null, last: cfg.last[s.name] || null, ctx: s.ctxMax ? s.ctx / s.ctxMax : 0, ctxTok: s.ctx || 0, model: cfg.model[s.name] || null, cur: s.family || s.model || '', lineage: lineageOf(s.sid), why: blocker(s, false, false, false, 'show'), protected: !!protectOf(s.name), asks: !!(protectOf(s.name) || {}).probe, stuck: ((cfg.stuck || {})[s.sid] || {}).stopped ? cfg.stuck[s.sid].n : 0 }))), alerts: ALERTS }),
     set(p) {
       if (typeof p.enabled === 'boolean') { cfg.enabled = p.enabled; log(`SET   refresh ${p.enabled ? 'on' : 'off'}`); }
       if (/^\d{1,2}:\d{2}$/.test(p.time || '')) cfg.time = p.time;

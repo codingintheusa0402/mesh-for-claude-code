@@ -321,7 +321,7 @@ function renderSession(first) {
   pcWire();
   { const b = $('#sLive'); if (b) b.onclick = () => openLive(s.sid); }
   if (can) {
-    $('#sSend').onclick = async () => { const f = $('#sText'), v = withAtts(f.value, f._atts || []); if (!v) return; const r = await api('/api/send', { sid: s.sid, text: v }); takeAtts(f); if (r.ok === false || r.out === 'notfound') return toast('Send failed' + (r.err ? ': ' + r.err : '')); $('#sText').value = ''; toast('Sent'); };
+    $('#sSend').onclick = async () => { const f = $('#sText'), v = withAtts(f.value, f._atts || []); if (!v) return; const r = await api('/api/send', { sid: s.sid, text: v }).catch(() => ({ ok: false, err: 'no connection' })); if (r.ok !== true) return toast('Not sent' + (r.err || r.error ? ': ' + (r.err || r.error) : '')); takeAtts(f); f.value = ''; toast('Sent'); };
     $('#sInt').onclick = async () => { await api('/api/interrupt', { sid: s.sid }); toast('Interrupt sent'); };
     $('#sAtt').onclick = () => attachInto($('#sText'), { sid: s.sid });
     document.querySelectorAll('#sheetBody [data-c]').forEach(b => b.onclick = () => runCmd(s, b.dataset.c));
@@ -424,7 +424,7 @@ function openBroadcast() {
     <textarea id="bText" rows="4" placeholder="Message all sessions…"></textarea><div class="row"><button class="primary" id="bGo">Send to ${ctl.length}</button></div>`);
   $('#bGo').onclick = async () => {
     const v = $('#bText').value.trim(); if (!v || !ctl.length || !confirm(`Send to ${ctl.length} sessions?`)) return;
-    await Promise.all(ctl.map(s => api('/api/send', { sid: s.sid, text: v }))); toast('Broadcast sent'); closeSheet();
+    const r = await Promise.all(ctl.map(s => api('/api/send', { sid: s.sid, text: v }).catch(() => ({ ok: false })))), missed = ctl.filter((s, i) => !r[i] || r[i].ok !== true).map(s => s.name); toast(missed.length ? `Sent to ${ctl.length - missed.length} of ${ctl.length}. Not sent to ${missed.join(', ')}` : 'Broadcast sent'); closeSheet();
   };
 }
 
@@ -522,12 +522,33 @@ function atMenuPhone(box, inp) {
   };
   inp.addEventListener('input', show);
 }
+// A message to a session goes through the same guarded send as the Mac's room (/api/send): one sender at a time, in order, never
+// into a question on its screen. As raw keys it merged with another sender's text, and its Enter answered an open question.
+// What could not be sent waits in unsent[sid] and comes back into that session's own box, with its attachments.
+const sendQ = {}, unsent = {};
+const newMsgId = () => 'ph' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+function giveBack(sid) {
+  const u = unsent[sid], inp = u && [...document.querySelectorAll('.tIn')].find(x => x._sid === sid); if (!inp || inp.value || (inp._atts || []).length) return;
+  inp.value = u.typed; inp._atts = u.atts; if (u.atts.length) drawAtts(inp); inp._again = u.again; delete unsent[sid];
+}
 function wireControls(box, id, sid) {
   const write = d => api('/api/term/' + encodeURIComponent(id), { data: d });
   box.querySelectorAll('.keys button').forEach(b => b.onclick = () => write(decodeURIComponent(b.dataset.k)));
-  const inp = box.querySelector('.tIn'), go = () => { const typed = inp.value, atts = takeAtts(inp), v = atts.length ? withAtts(typed, atts) : typed;
-    write(v); setTimeout(() => write('\r'), 60); inp.value = ''; if (sid) Room.pending(sid, typed, atts); };
-  atMenuPhone(box, inp); box.querySelector('.tGo').onclick = go; box.querySelector('.tAtt').onclick = () => attachInto(inp, { term: id }); inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  const inp = box.querySelector('.tIn'); inp._sid = sid;
+  const go = () => { const typed = inp.value, v = (inp._atts || []).length ? withAtts(typed, inp._atts) : typed;
+    if (!sid) { takeAtts(inp); write(v); setTimeout(() => write('\r'), 60); inp.value = ''; return; }      // a plain terminal
+    if (!v.trim()) return;                                          // the second tap of a double tap
+    const atts = takeAtts(inp), mid = inp._again && inp._again.v === v ? inp._again.mid : newMsgId(), drop = Room.pending(sid, typed, atts); inp.value = ''; inp._again = null;
+    const fail = (why, again) => { drop(); unsent[sid] = { typed, atts, again }; giveBack(sid); const s = snap.sessions.find(x => x.sid === sid); toast(`Not sent${s ? ' to ' + s.name : ''}: ${why}`); };
+    sendQ[sid] = (sendQ[sid] || Promise.resolve()).then(() => api('/api/send', { sid, text: v, id: mid })).then(r => {
+      if (r && r.ok === true) return;
+      if (r && /pick an option/.test(r.err || '') && /^[1-9]$/.test(v.trim())) { drop(); return write(v.trim()); }      // a number, while a list is on the screen: that option
+      fail((r && (r.err || r.error)) || 'the Mac refused it');
+    }, () => fail('no connection', { v, mid }));                    // it may have arrived all the same: the same words again go out under the same id, so they can't arrive twice
+  };
+  atMenuPhone(box, inp); box.querySelector('.tGo').onclick = go; box.querySelector('.tAtt').onclick = () => attachInto(inp, { term: id });
+  inp.onkeydown = e => { if (e.key !== 'Enter') return; if (e.isComposing || e.keyCode === 229) return; e.preventDefault(); go(); };      // the Enter that closes a Korean or Japanese syllable is not Send
+  if (sid) giveBack(sid);
 }
 // Claude Code's full redraws erase the scrollback (ESC[3J) — on the phone, keep the history so you can scroll back
 const keepHist = d => String(d).replace(/\x1b\[3J/g, '');

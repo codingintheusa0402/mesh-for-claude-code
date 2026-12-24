@@ -298,6 +298,10 @@ print(json.dumps(out))`;
       if (ts) t.prevTs = ts;
       if (!t.isSub && line.startsWith('{"type":"custom-title"')) { try { this.stat(t.sid).customTitle = JSON.parse(line).customTitle || ''; } catch { } return; }
       if (!t.isSub && line.startsWith('{"type":"ai-title"')) { try { this.stat(t.sid).aiTitle = JSON.parse(line).aiTitle || ''; } catch { } return; }
+      // After a compact the next model call tells the new size, which can be hours away. Until then: what the compact kept plus what every
+      // call of this session carries (its smallest call so far). Without this the session showed its old size and was compacted again (2026-12-25).
+      if (!t.isSub && line.includes('"subtype":"compact_boundary"')) try { const j = JSON.parse(line), n = j.type === 'system' && j.compactMetadata && j.compactMetadata.postTokens, s = this.stat(t.sid);
+        if (n > 0) s.lastCtx = Math.min(s.lastCtx || Infinity, n + Math.min(s.minCtx || 75e3, 90e3)); } catch { }
       if (quiet) return;
       if (line.includes('"type":"user"') && !t.isSub) {
         let j; try { j = JSON.parse(line); } catch { return; }
@@ -378,7 +382,7 @@ print(json.dumps(out))`;
     }
     if (!t.isSub) {
       s.lastModel = m.model;
-      s.lastCtx = inp + cr + cw;
+      s.lastCtx = inp + cr + cw; if (s.lastCtx) s.minCtx = Math.min(s.minCtx || Infinity, s.lastCtx);
       s.lastAssistantAt = ts;
       if (out > 20) s.lastSpeed = out / dur;
       if (!quiet) for (const b of m.content || []) {

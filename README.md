@@ -286,6 +286,7 @@ collector.js   Session registry + incremental transcript tailing → spend/speed
 hermes-sessions.js  Hermes Agent sessions in tmux panes: pane ↔ Hermes session, status from its hook, numbers from state.db
 session-refresh.js  Session refresh: handoff → fresh session → verification → swap, nightly, context cap, idle park, on demand
 refresh-guard.js    Protected sessions: the signals that hold a refresh, a park or a compact ("protect" in mesh.local.json)
+transcript-read.js  Reads long transcripts in pieces (last /loop wake-up, everything since a time), never whole
 lineage.js          Session lineage: one id for every generation of a refreshed session (token board rows, handoff stamp)
 preload.js     window.api bridge (contextIsolation)
 transcript-chat.js  A session's last messages from its transcript tail, for the chat theme (with attached pictures and files)

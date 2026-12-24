@@ -95,8 +95,10 @@ const Room = (() => {
   function pending(sid, text, atts) {
     const p = { id: 'p' + Date.now() + Math.random().toString(36).slice(2, 6), t: Date.now(), k: 'u', x: String(text || '').trim(), pending: true,
       pimgs: (atts || []).filter(a => a.img && a.url).map(a => a.url), files: (atts || []).filter(a => !a.img).map(a => ({ name: a.name, size: a.size })) };
-    if (!p.x && !p.pimgs.length && !p.files.length) return;
+    const drop = () => { const k = mount.keep; if (k && k.sid === sid) k.pending = k.pending.filter(x => x !== p); if (R && R.sid === sid && R.pending.includes(p)) { R.pending = R.pending.filter(x => x !== p); if (mounted()) draw(); } };   // it was not sent after all
+    if (!p.x && !p.pimgs.length && !p.files.length) return drop;
     if (mounted() && R.sid === sid) { R.pending.push(p); R.stick = true; draw(); toBottom(); clearTimeout(R.timer); R.timer = setTimeout(() => refresh(), 900); }
+    return drop;
   }
 
   // one chat item → its rows (the text, the pictures, each file), like the messenger

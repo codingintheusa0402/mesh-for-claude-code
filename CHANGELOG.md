@@ -2,6 +2,26 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-25 — Phone: your message arrives alone, in order, and is never lost
+- The phone's message box typed raw keys into the session. With another sender at the same second both texts became one prompt, and with a question on the screen the Enter picked the highlighted answer. It now uses the same guarded send as the Mac's room. A number still answers an open question.
+- Quick messages in a row arrive in the order you sent them (on the Mac too; six came out 1, 6, 2, 3, 4, 5). Yours never wait behind an automated one.
+- A message that could not be sent comes back into the box of its own session, with its attachments, and the toast names the session and the reason. After a cut connection the same words go out under the same id, so they cannot arrive twice.
+- The Enter that closes a Korean or Japanese syllable no longer sends the half-written message.
+- A broadcast names the sessions it did not reach, and the box in the details panel keeps words that were not sent.
+- The same words sent twice on purpose are two messages. A message over 12,000 characters says in the chat how much is not shown.
+- QA: `python3 qa/sc/qa-phone-composer.py` (iPhone 15 in WebKit, the real phone server), `node qa/sc/qa-send-paths.js`, and with a running test copy `qa/qa-sandbox-sends.py`.
+
+## 2026-12-25 — The context cap works for busy sessions, and a compact is not repeated for nothing
+- What a fresh session starts at was noted three hours after its refresh. A session that worked meanwhile "started" at 255K instead of 96K, so Mesh said a refresh could not shrink it, sent a false alert, and left it far above its cap. In 15 days that cost about 316 M tokens. The size is now noted when the new session is handed over; wrong old values are dropped once.
+- After a `/compact` the app showed the old size until the session's next reply, hours later at times. The compact fallback took it for a full session and compacted it again and again, down to nothing. The new size now shows at once.
+- The compact fallback stops after three tries that change nothing, with one alert, and no longer acts because the process list did not answer once.
+- A look at all sessions asks for the process list once instead of some 40 times. The settings file is written to a second file and renamed.
+- QA: `node qa/refresh-size.test.js`.
+
+## 2026-12-25 — Long transcripts are read in pieces
+- To see when a session's `/loop` ticks next, and what a session wrote during a refresh, the app read its whole transcript, each time. With transcripts of up to 250 MB (19 sessions, 870 MB) one round cost about two seconds of standstill and over 1 GB of memory, and a transcript above 512 MB could not be read at all. New `transcript-read.js` reads in pieces of 4 MB, starts near the end when only the newest lines count, and remembers how far it has read: the same round takes under a millisecond and no extra memory, with the same answers.
+- QA: `node qa/transcript-read.test.js [seed]`.
+
 ## 2026-12-25 — Protected sessions: a refresh never interrupts, stops or doubles them
 - New setting `protect` in `mesh.local.json`, per session name, for a session that must never stop and never run twice. While it is busy, Mesh does not refresh, park or compact it and types nothing into it: not at night, not at the context cap, not for a request file, not with "Refresh now". Busy means: in a turn, at a question, a background shell, sub-agents, child jobs, recent activity, and by setting a lock file, a running process, an open task, reminders set inside it, or a check script of your own. What cannot be read counts as busy.
 - The old session stays until the new one has proved itself: a fresh and complete handoff, correct answers about it, a last look at the signals, the go-ahead, and a first real turn that ends without an error. Before, the old one was closed right after the go-ahead. A question on the screen or a tool that hangs is no proof.

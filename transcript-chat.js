@@ -13,6 +13,8 @@ const os = require('os');
 const path = require('path');
 
 const MAX_BYTES = 2 * 1024 * 1024, MAX_WINDOW = 32 * 1024 * 1024, MAX_GROW = 8 * 1024 * 1024, MAX_TEXT = 12000;
+// a very long message is shown up to here, and says so (the session itself has all of it)
+const cut = x => { x = String(x); return x.length <= MAX_TEXT ? x : x.slice(0, MAX_TEXT) + `\n… (${x.length - MAX_TEXT} more characters: open the terminal view for the whole message)`; };
 const cache = new Map();   // file → { size, out }
 
 // one line per tool call: its name and the most telling bit of its input
@@ -138,7 +140,7 @@ function parseLines(lines, out) {
           // its attached pictures and files too (2026-12-01): a prompt sent while the session was busy showed raw paths
           const at = attachments(x.replace(/\[Image #\d+\]/g, '').replace(/[ \t]{2,}/g, ' ').trim());
           if (at) { item.x = at.x; if (at.imgs.length) item.imgs = at.imgs; if (at.files.length) item.files = at.files; }
-          item.x = item.x.slice(0, MAX_TEXT); if (item.x || item.imgs || item.files) out.push(item); }
+          item.x = cut(item.x); if (item.x || item.imgs || item.files) out.push(item); }
       continue;
     }
     if ((j.type !== 'user' && j.type !== 'assistant') || j.isSidechain || j.isCompactSummary || !j.message) continue;
@@ -162,13 +164,13 @@ function parseLines(lines, out) {
       if (at) { item.x = at.x; if (at.imgs.length) item.imgs = (item.imgs || []).concat(at.imgs); if (at.files.length) item.files = at.files; }
       if (!item.x && !item.imgs && !item.files) continue;
       { const by = autoBy(x, t); if (by) item.auto = by; }   // typed by automation, not by you (auto-prompts.js)
-      item.x = item.x.slice(0, MAX_TEXT);
+      item.x = cut(item.x);
       out.push(item);
     } else {
       const cs = Array.isArray(j.message.content) ? j.message.content : [];
       cs.forEach((b, i) => {
         if (!b) return;
-        if (b.type === 'text' && b.text && b.text.trim()) out.push({ id: id + ':' + i, t, k: 'a', x: b.text.trim().slice(0, MAX_TEXT) });
+        if (b.type === 'text' && b.text && b.text.trim()) out.push({ id: id + ':' + i, t, k: 'a', x: cut(b.text.trim()) });
         else if (b.type === 'tool_use' && b.name === 'SendUserFile') { const f = sentFiles(b.input); if (f) out.push({ id: id + ':' + i, t, k: 'a', ...f }); }
         else if (b.type === 'tool_use') out.push({ id: id + ':' + i, t, k: 'tool', x: toolLine(b), c: toolKind(b.name) });
       });

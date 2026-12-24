@@ -793,10 +793,10 @@ function renderCtl() {
     const s = cur(); if (!s || !text) return;
     let r;
     if (s.onPeer || s.owner || s.tty) r = await sessSend(s, text);
-    if (r && (r.ok === false || r.out === 'notfound')) toast(r.out === 'notfound' ? 'No Terminal.app tab found for ' + s.tty : 'Send failed: ' + (r.err || ''));
-    else { viz.command(s.sid); toast('Sent to ' + s.name); }
+    if (r && (r.ok === false || r.out === 'notfound')) { toast(r.out === 'notfound' ? 'No Terminal.app tab found for ' + s.tty : 'Send failed: ' + (r.err || '')); return false; }
+    viz.command(s.sid); toast('Sent to ' + s.name); return true;
   };
-  $('#cSend').onclick = () => { const v = $('#cText').value.trim(); if (v) { send(v); $('#cText').value = ''; } };
+  $('#cSend').onclick = async () => { const f = $('#cText'), v = f.value.trim(); if (!v) return; f.value = ''; if (await send(v).catch(() => false) === false && !f.value) f.value = v; };   // not sent: the words come back
   const ta = $('#cText');
   const insertAt = t => { const a = ta.selectionStart, b = ta.selectionEnd; ta.value = ta.value.slice(0, a) + t + ta.value.slice(b); ta.selectionStart = ta.selectionEnd = a + t.length; ta.focus(); };
   ta.addEventListener('paste', async e => {
@@ -843,12 +843,13 @@ function openBroadcast() {
   $('#bSend').onclick = async () => {
     const text = $('#bText').value.trim(); if (!text) return;
     const sids = [...document.querySelectorAll('.blist input:checked')].map(i => i.dataset.sid);
+    const missed = []; let n = 0;
     for (const sid of sids) {
-      const s = snap.sessions.find(x => x.sid === sid); if (!s) continue;
-      await sessSend(s, text);
-      viz.command(sid);
+      const s = snap.sessions.find(x => x.sid === sid); if (!s) { missed.push('a session that ended'); continue; }
+      const r = await sessSend(s, text).catch(e => ({ ok: false, err: e.message }));
+      if (r && (r.ok === false || r.out === 'notfound')) missed.push(`${s.name} (${r.err || 'not found'})`); else { n++; viz.command(sid); }
     }
-    closeModal(); toast(`Broadcast to ${sids.length} session(s)`);
+    closeModal(); toast(`Broadcast to ${n} session${n === 1 ? '' : 's'}` + (missed.length ? `, not sent to ${missed.join(', ')}` : ''));
   };
 }
 
