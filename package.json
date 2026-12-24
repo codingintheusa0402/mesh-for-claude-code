@@ -86,6 +86,8 @@
       "live-chrome.js",
       "live-job.js",
       "phone-server.js",
+      "packed-text.js",
+      "sent-ids.js",
       "peer.js",
       "avatars.js",
       "peer-config.js",

@@ -39,7 +39,8 @@ const box = {
   execFile: (bin, args, o, cb) => /osascript$/.test(bin) ? fakeOsa(typeof o === 'function' ? {} : o, cb || o) : cp.execFile(bin, isTmux(bin) ? ['-L', SOCK, ...args] : args, o, cb),
   ipcMain: { handle: (n, f) => { handlers[n] = f; }, on: (n, f) => { handlers[n] = f; } },
   ptys: new Map(), lastSnap: { sessions: [] },
-  require: m => m === './auto-prompts' ? { log() { } } : require(m),
+  app: { getPath: () => TMP }, core: { findTranscript: () => null },
+  require: m => m === './auto-prompts' ? { log() { } } : require(m.startsWith('./') ? path.join(ROOT, m) : m),
 };
 vm.createContext(box);
 const api = vm.runInContext(src.slice(a, b) + '\n;({ sendToSession, extSend, claudeDraft, paneChoice, newestOf: typeof newestOf === "function" ? newestOf : null, sentState: typeof sentState === "function" ? sentState : null })', box, { filename: 'main.js(send block)' });

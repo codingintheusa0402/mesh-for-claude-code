@@ -9,6 +9,7 @@ message arrived exactly once and byte for byte.
 
 Options:
   --log FILE           where to write the events (required)
+  --transcript FILE    write every submitted message as a transcript line too
   --settle-ms N        an Enter within N ms after a paste ends is dropped (Claude Code needs a moment after a big paste)
   --choice             start with a pick-one question on screen (a permission dialog: digits or Enter pick an option)
   --draft TEXT         start with this text typed in the box (unsent)
@@ -32,6 +33,7 @@ A = sys.argv[1:]
 def opt(name, d=None):
     return A[A.index(name) + 1] if name in A else d
 LOG = opt('--log')
+TRANSCRIPT = opt('--transcript')
 SETTLE = float(opt('--settle-ms', '0')) / 1000.0
 RULE = '\u2500' * 60
 NBSP = '\u00a0'
@@ -105,6 +107,10 @@ def submit():
     if not buf:
         return
     log(k='submit', text=buf)
+    if TRANSCRIPT:
+        t = time.time()
+        with open(TRANSCRIPT, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'type': 'user', 'timestamp': time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(t)) + '.%03dZ' % (t % 1 * 1000), 'message': {'role': 'user', 'content': buf}}, ensure_ascii=False, separators=(',', ':')) + '\n')
     history.append(buf)
     buf = ''
     shown = []

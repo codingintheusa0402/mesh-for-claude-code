@@ -296,6 +296,9 @@ model-fallback.js Model fallback: Opus outage → Sonnet per session, back after
 pane-ready.js  What is on a session's screen before and after a typed /model: its empty input box, "Switch model?", or something else
 mesh-name.js   The app's name / bundle id / data folder: MESH_NAME → mesh.local.json → defaults
 phone-server.js  iPhone web-app server: static files + token-protected JSON/SSE API (off by default)
+phone/live-diff.js  the phone's live stream: the whole picture once, then only what changed
+packed-text.js   the other Mac's answers, packed (gzip) or plain
+sent-ids.js      which messages went in, also across a restart (ids on disk, a cut-off one is looked up in the transcript)
 peer.js        The other Mac: polls its sessions, forwards send / terminal / rename (peer.json)
 updater.js     Self-update: hot reload of UI-only changes, quiet restart, rollback
 codemap.js / codemap-hub.js  Code map: per-project Graphify graph and the all-projects hub (both Macs)

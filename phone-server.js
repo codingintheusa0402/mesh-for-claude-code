@@ -8,6 +8,8 @@ const SJ = require('./safe-json');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const zlib = require('zlib');
+const LD = require('./phone/live-diff');
 const APP_NAME = require('./mesh-name').name;           // the app's name — one setting (mesh-name.js)
 const CHAT_THEME_NAME = String(require('./mesh-name').chatThemeName || 'Chat');   // the chat theme's label (mesh.local.json)
 
@@ -35,7 +37,7 @@ function createPhoneServer(ctx) {
 
   // static files: phone/ app + the shared renderer engine + xterm
   const STATIC = {
-    '/': 'phone/index.html', '/app-name.js': 'renderer/app-name.js', '/phone.js': 'phone/phone.js', '/phone-room.js': 'phone/phone-room.js', '/phone-viz.js': 'phone/phone-viz.js', '/phone.css': 'phone/phone.css', '/usage-view.js': 'renderer/usage-view.js', '/live-view.js': 'renderer/live-view.js', '/live-view.css': 'renderer/live-view.css', '/avatars.js': 'renderer/avatars.js', '/usage-view.css': 'renderer/usage-view.css', '/icon.png': 'renderer/icon.png',
+    '/': 'phone/index.html', '/app-name.js': 'renderer/app-name.js', '/phone.js': 'phone/phone.js', '/live-diff.js': 'phone/live-diff.js', '/phone-room.js': 'phone/phone-room.js', '/phone-viz.js': 'phone/phone-viz.js', '/phone.css': 'phone/phone.css', '/usage-view.js': 'renderer/usage-view.js', '/live-view.js': 'renderer/live-view.js', '/live-view.css': 'renderer/live-view.css', '/avatars.js': 'renderer/avatars.js', '/usage-view.css': 'renderer/usage-view.css', '/icon.png': 'renderer/icon.png',
     '/apple-touch-icon.png': 'build/icon-ios.png',
     '/mesh.js': 'renderer/mesh.js', '/mother.js': 'renderer/mother.js', '/bubbles.js': 'renderer/bubbles.js', '/sun.js': 'renderer/sun.js', '/organism.js': 'renderer/organism.js', '/portal.js': 'renderer/portal.js', '/probe.js': 'renderer/probe.js', '/probe/probe_sheet.png': 'renderer/probe/probe_sheet.png', '/blackhole.js': 'renderer/blackhole.js', '/endurance.js': 'renderer/endurance.js', '/handles.js': 'renderer/handles.js', '/probe-life.js': 'renderer/probe-life.js', '/probe-tidy.js': 'renderer/probe-tidy.js', '/probe/probe.glb': 'renderer/probe/probe.glb', '/endurance/endurance_sheet.webp': 'renderer/endurance/endurance_sheet.webp', '/endurance/endurance.json': 'renderer/endurance/endurance.json', '/endurance/endurance.glb': 'renderer/endurance/endurance.glb', '/three3d.js': 'renderer/three3d.js',
     // three.js (the 3-D Endurance + black hole): every file by name, no folder serving
@@ -55,9 +57,38 @@ function createPhoneServer(ctx) {
     req.on('data', c => { if (done) return; n += c.length; if (n > max) { req.tooBig = true; parts.length = 0; } if (!req.tooBig) parts.push(c); });
     req.on('error', () => fin({})); req.on('close', () => fin({}));
     req.on('end', () => { if (req.tooBig) return fin({}); try { const j = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}'); fin(j && typeof j === 'object' && !Array.isArray(j) ? j : {}); } catch { fin({}); } }); });
-  const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  // Over a phone line every KB counts: text is packed when the asker takes it (all browsers do), and a file the phone already has is not sent again.
+  const packs = (req, n) => n > 1400 && /\bgzip\b/.test((req && req.headers['accept-encoding']) || '');
+  const json = (res, code, obj) => {
+    const head = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, b = Buffer.from(JSON.stringify(obj) || '');
+    if (!packs(res.req, b.length)) { res.writeHead(code, head); return res.end(b); }
+    zlib.gzip(b, { level: 5 }, (e, z) => { if (res.destroyed || res.headersSent) return; res.writeHead(code, e ? head : { ...head, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' }); res.end(e ? b : z); });
+  };
+  const packed = new Map();                 // a page file's tag → its packed form
+  function file(req, res, f, data) {
+    const tag = 'W/"' + crypto.createHash('sha1').update(data).digest('base64url').slice(0, 20) + '"', head = { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: tag, Vary: 'Accept-Encoding' };
+    if (req.headers['if-none-match'] === tag) { res.writeHead(304, head); return res.end(); }
+    if (!/\.(html|js|css|json|svg)$/.test(f) || !packs(req, data.length)) { res.writeHead(200, head); return res.end(data); }
+    const give = z => { res.writeHead(200, { ...head, 'Content-Encoding': 'gzip' }); res.end(z); };
+    if (packed.has(tag)) return give(packed.get(tag));
+    zlib.gzip(data, (e, z) => { if (res.destroyed) return; if (e) { res.writeHead(200, head); return res.end(data); } if (packed.size > 80) packed.clear(); packed.set(tag, z); give(z); });
+  }
   const sse = res => { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' }); res.write('retry: 2000\n\n'); };
   const send = (res, ev, data) => res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`);
+  // The live picture for these phones: whole for an older page and as a page's first, else only what changed since its last one (phone/live-diff.js).
+  // The id counts a page's pictures, so it notices a gap. A phone that does not keep up gets no longer queue but a fresh whole picture later.
+  function give(list, v) {
+    let whole = null, parts = null; const D = new Map();
+    for (const c of list) try {
+      if (c.res.writableLength > 6e5) { c.last = null; continue; }
+      if (c.changes && c.last) {
+        parts = parts || LD.split(v); if (!D.has(c.last)) D.set(c.last, LD.diff(c.last, parts));
+        c.res.write(`id: ${++c.n}\nevent: change\ndata: ${D.get(c.last)}\n\n`); c.last = parts; continue;
+      }
+      whole = whole || JSON.stringify(v); c.res.write(`${c.changes ? `id: ${++c.n}\n` : ''}event: telemetry\ndata: ${whole}\n\n`);
+      if (c.changes) c.last = parts = parts || LD.split(v);
+    } catch { }
+  }
 
   async function handle(req, res) {
     const u = new URL(req.url, 'http://x'), p = u.pathname;
@@ -68,7 +99,7 @@ function createPhoneServer(ctx) {
         if (err) { res.writeHead(404); return res.end(); }
         if (/\.(html|js)$/.test(f) && /index\.html$|app-name\.js$/.test(f)) data = Buffer.from(String(data).split('Mesh for Claude Code').join(APP_NAME));   // the configured name
         if (/app-name\.js$/.test(f)) data = Buffer.from(String(data).split("|| 'Chat';").join('|| ' + JSON.stringify(CHAT_THEME_NAME) + ';'));   // the chat theme's label
-        res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache' }); res.end(data);
+        file(req, res, f, data);
       });
       return;
     }
@@ -78,7 +109,7 @@ function createPhoneServer(ctx) {
     if (req.method === 'GET' && /^\/local\/[\w.-]+\.(js|css)$/.test(p)) {
       const name = p.slice(7), f = ['phone', 'renderer'].map(d => path.join(ctx.root, 'local', d, name)).find(x => fs.existsSync(x));
       if (!f) { res.writeHead(404); return res.end(); }
-      return fs.readFile(f, (err, data) => { if (err) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'text/plain', 'Cache-Control': 'no-cache' }); res.end(data); });
+      return fs.readFile(f, (err, data) => { if (err) { res.writeHead(404); return res.end(); } file(req, res, f, data); });
     }
     if (p === '/manifest.webmanifest') {      // start_url carries the token so the home-screen app is paired
       if (!okToken(tok)) { res.writeHead(401); return res.end(); }
@@ -90,8 +121,8 @@ function createPhoneServer(ctx) {
     if (!okToken(tok)) return json(res, 401, { error: 'not paired — scan the QR code in ' + APP_NAME + ' on your Mac (or pair with the server link)' });
 
     if (p === '/api/events' && req.method === 'GET') {
-      sse(res); const c = { res }; clients.add(c);
-      const s = view(ctx.getSnap()); if (s) send(res, 'telemetry', s);
+      sse(res); const c = { res, changes: u.searchParams.get('d') === '1', last: null, n: 0 }; clients.add(c);
+      const s = view(ctx.getSnap()); if (s) give([c], s);
       req.on('close', () => clients.delete(c)); return;
     }
     if (p === '/api/local-snapshot') { peerPolledAt = Date.now(); const snapNow = ctx.getSnap(); if (!snapNow) return json(res, 503, { error: 'starting' }); return json(res, 200, { ...snapNow, caps: ['upload', 'resize'] }); }   // caps: what this build accepts from the peer   // for the peer (never merged)
@@ -100,6 +131,7 @@ function createPhoneServer(ctx) {
       if (!r) { res.writeHead(404); return res.end(); }
       return fs.readFile(r.path, (err, data) => { if (err) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'Content-Type': r.type, 'Cache-Control': 'private, max-age=31536000, immutable' }); res.end(data); });
     }
+    if (p === '/api/ping') return json(res, 200, { ok: true });                                          // is this phone still paired?
     if (p === '/api/history') return json(res, 200, await ctx.getHistory());
     if (p === '/api/codemap-hub' && ctx.codemapHub && req.method === 'GET') return json(res, 200, await ctx.codemapHub({ detail: u.searchParams.get('detail') === '1' }));   // this Mac's half of the all-projects map
     if ((p === '/api/codemap' || p === '/api/codemap/html') && ctx.codemap && req.method === 'GET') {     // Code maps, for the other Mac (codemap.js)
@@ -206,7 +238,7 @@ function createPhoneServer(ctx) {
       const name = path.basename(String(b.name || 'file')).replace(/[^\w.\- ]+/g, '_').slice(-80) || 'file';
       const dir = path.join(os.tmpdir(), 'claude-mesh-paste'); fs.mkdirSync(dir, { recursive: true });
       const f = path.join(dir, `${Date.now().toString(36)}-${name}`);
-      fs.writeFileSync(f, Buffer.from(String(b.b64 || ''), 'base64'));
+      try { fs.writeFileSync(f, Buffer.from(String(b.b64 || ''), 'base64')); } catch (e) { try { fs.unlinkSync(f); } catch { } return json(res, 200, { ok: false, err: e && e.code === 'ENOSPC' ? 'the Mac has no free disk space left' : 'the file could not be saved: ' + ((e && e.code) || 'error') }); }   // no half-written file, a reason the phone can show
       return json(res, 200, { ok: true, path: f });
     }
     // A person typing: keys from the phone / the other Mac, or a send from another device. Not input: size claims, the
@@ -292,7 +324,7 @@ function createPhoneServer(ctx) {
   if (cfg.enabled && !ctx.passive) start();        // passive: a CLI run (--pair / --status) beside the running service
   return {
     alert(a) { for (const c of clients) try { send(c.res, 'alert', a); } catch { } },
-    broadcast(snap) { if (!clients.size) return; const v = view(snap); for (const c of clients) try { send(c.res, 'telemetry', v); } catch { } },
+    broadcast(snap) { if (clients.size) give(clients, view(snap)); },
     status: () => ({ enabled: cfg.enabled, running: !!server, port: PORT, urls: urls(), clients: clients.size,
                      peerWatching: Date.now() - peerPolledAt < 15000, peer: peer ? { online: peer.online(), label: peer.label() } : null }),
     setEnabled(v) { cfg.enabled = !!v; save(); v ? start() : stop(); },

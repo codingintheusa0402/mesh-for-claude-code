@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const { packedText, ASK } = require('./packed-text');
 const { readPeers } = require('./peer-config');
 
 const POLL_MS = 4000, OFFLINE_KEEP_MS = 7 * 24 * 3600 * 1000;
@@ -47,10 +48,9 @@ function createPeer({ userData, selfKind }) {
       u.searchParams.set('t', cfg.token);
       for (const [k, v] of Object.entries(query || {})) u.searchParams.set(k, v);
       const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
-      const req = http.request(u, { method, timeout, headers: { ...(data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}), ...(body && body.owner === true ? { 'X-Mesh-Peer': 'window' } : {}) } }, res => {
+      const req = http.request(u, { method, timeout, headers: { ...(stream ? {} : ASK), ...(data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}), ...(body && body.owner === true ? { 'X-Mesh-Peer': 'window' } : {}) } }, res => {
         if (stream) return resolve(res);
-        let s = ''; res.setEncoding('utf8'); res.on('data', d => s += d);
-        res.on('end', () => { try { resolve({ status: res.statusCode, json: JSON.parse(s || '{}') }); } catch { resolve({ status: res.statusCode, json: {} }); } });
+        packedText(res, s => { try { resolve({ status: res.statusCode, json: JSON.parse(s || '{}') }); } catch { resolve({ status: res.statusCode, json: {} }); } }, reject);
       });
       req.on('timeout', () => req.destroy(new Error('timeout')));
       req.on('error', reject);

@@ -684,26 +684,34 @@ const paneUnlock = p => { if (typeof p === 'string') try { fs.rmSync(p, { recurs
 // (a double tap on the phone, a Retry while the first try still ran). opts.id: a caller's own message id, remembered
 // for a day, so a retry after a timeout can't send it twice.
 const sendsInFlight = new Map(), sentIds = new Map(), sendChains = new Map();
+let sentLogs = null;                                            // the same ids on disk, for a retry that comes after a restart of this app (sent-ids.js)
+const sentLog = () => sentLogs || (sentLogs = require('./sent-ids')({ file: path.join(app.getPath('userData'), 'sent-ids.json'), transcript: sid => core.findTranscript(sid) }));
 // opts.human: typed by you (the room on the other Mac, the phone: /api/send). Every other caller is automation, so the
 // prompt is logged as automatic and the room shows it as a notice, not as your message (auto-prompts.js).
 async function sendToSession(sid, text, opts = {}) {
   const s = liveSession(sid); if (!s) return { ok: false, err: 'session is not running' };
   const idKey = opts.id ? sid + '\0' + String(opts.id).slice(0, 200) : null, k = sid + '\0' + text;
   if (idKey && sentIds.has(idKey)) return sentIds.get(idKey).p;
+  const cut = idKey ? sentLog().get(idKey) : null, was = { ok: true, out: 'tmux', again: true };      // known from before a restart: in, or cut off while it was typed
+  if (cut && cut.in) return was;
+  if (idKey && !cut) sentLog().begin(idKey, text);
   if (!opts.id && sendsInFlight.has(k)) return sendsInFlight.get(k);   // callers with their own id are deduped by that id: the same words under two ids are two messages
   if (!opts.human) require('./auto-prompts').log(text, opts.by || 'Mesh');
   // what you type arrives in the order you sent it (the lock alone is taken by polling: six quick sends came out 1, 6, 2, 3, 4, 5).
   // Automation does not queue here: it may wait two minutes for a half-typed message of yours, and nothing of yours waits behind it.
-  const ck = opts.human ? sendKey(s) : null, prev = (ck && sendChains.get(ck)) || null, one = () => sendOnce(prev ? liveSession(sid) || s : s, text, opts);
+  const ck = opts.human ? sendKey(s) : null, prev = (ck && sendChains.get(ck)) || null, one = async () => cut && await sentLog().wentIn(sid, cut) ? was : sendOnce(prev ? liveSession(sid) || s : s, text, opts);
   const p = (prev ? prev.then(one) : one()).catch(e => ({ ok: false, err: String((e && e.message) || e) }));
   if (ck) { sendChains.set(ck, p); p.then(() => { if (sendChains.get(ck) === p) sendChains.delete(ck); }); }
   sendsInFlight.set(k, p); p.then(() => sendsInFlight.delete(k));
-  if (idKey) { const e = { p, at: Date.now() }; sentIds.set(idKey, e); p.then(r => { if (r && r.ok === false && sentIds.get(idKey) === e) sentIds.delete(idKey); });      // refused: the same message may try again under its id
+  if (idKey) { const e = { p, at: Date.now() }; sentIds.set(idKey, e); p.then(r => { if (!r || r.ok !== false) sentLog().done(idKey); else if (sentIds.get(idKey) === e) { sentIds.delete(idKey); sentLog().drop(idKey); } });      // refused: the same message may try again under its id
     for (const [i, v] of sentIds) if (Date.now() - v.at > 864e5 || sentIds.size > 500) sentIds.delete(i); else break; }
   return p;
 }
 // did the message with this id arrive? A phone page that was closed while it waited asks this when it opens again
-async function sentState(sid, id) { const e = sentIds.get(sid + '\0' + String(id).slice(0, 200)), r = e && await e.p; return { known: !!e, ok: !!e && !(r && r.ok === false) }; }
+async function sentState(sid, id) {
+  const k = sid + '\0' + String(id).slice(0, 200), e = sentIds.get(k), r = e && await e.p; if (e) return { known: true, ok: !(r && r.ok === false) };
+  const old = sentLog().get(k), is = !!old && await sentLog().wentIn(sid, old); return { known: is, ok: is };       // from before a restart; cut off and not in = not known: the words come back
+}
 async function sendOnce(s, text, opts) {
   if (s.watchOnly) return { ok: false, err: 'a watched script — view only' };
   if (s.kind === 'hermes' && s.hermesPane) return hermesSend(s.hermesPane, text);
@@ -1991,6 +1999,15 @@ app.on('window-all-closed', () => {
 });
 
 // Debug: MESH_SHOT=/path.png captures the window after it settles.
+// An error nobody caught: Electron's own answer is a window ("A JavaScript error occurred in the main process") that stops the whole app until
+// somebody clicks it away, also on a Mac nobody sits at (2026-12-25, with a full disk). Once the app has started it is written down instead and
+// the app goes on; an error that stops the start still shows the window.
+function noteUncaught(proc, write) {
+  let last = '', n = 0;
+  const note = (what, e) => { const t = String((e && e.stack) || e).split('\n').slice(0, 4).map(l => l.trim()).join(' | ').slice(0, 900); if (t !== last) { last = t; n = 0; } if (n++ % 100) return; try { write(`WARN ${what}${n > 1 ? ` (${n} times)` : ''}: ${t}`); } catch { } };
+  proc.on('uncaughtException', e => note('error nobody caught', e)); proc.on('unhandledRejection', e => note('promise nobody waited for', e));
+}
+app.whenReady().then(() => setTimeout(() => noteUncaught(process, m => fs.appendFileSync(path.join(app.getPath('userData'), 'update.log'), `${new Date().toISOString()} ${m}\n`)), 0));
 if (process.env.MESH_EVAL) app.whenReady().then(() => setTimeout(() => win && win.webContents.executeJavaScript(process.env.MESH_EVAL).catch(e => console.log('eval err', e)), 3000));
 if (process.env.MESH_SHOT) app.whenReady().then(() => setTimeout(async () => {
   if (!win) return;

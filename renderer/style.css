@@ -132,7 +132,7 @@ body[data-view="grid"] .term .xt { flex: 1; min-height: 0; padding: 4px 4px 2px 
 .choice button.on { border-color: #6575ff; background: #1a2040; }
 .chk { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; margin: 6px 0; }
 .chk input { width: auto; }
-.blist { max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; }
+.blist { max-height: 220px; overflow-y: auto; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; }
 #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%) translateY(30px); opacity: 0; transition: .25s; background: var(--panel2); border: 1px solid var(--line2); padding: 8px 14px; border-radius: 9px; z-index: 60; pointer-events: none; }
 #toast.show { opacity: 1; transform: translateX(-50%); }
 ::-webkit-scrollbar { width: 9px; height: 9px; } ::-webkit-scrollbar-thumb { background: #222a3d; border-radius: 5px; } ::-webkit-scrollbar-track { background: transparent; } ::-webkit-scrollbar-corner { background: transparent; }

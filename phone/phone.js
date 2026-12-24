@@ -191,15 +191,22 @@ function resetScroll() { const go = () => { scrollTo(0, 0); document.documentEle
 
 // ---------- live data ----------
 let es = null, lastMsg = 0, offlineTold = false, connAt = Date.now();
+let live = null, liveN = 0, gaps = 0, fine = 0;      // the server's picture and its number; after 3 gaps close together the page takes whole pictures
 function connect() {
   if (!TOKEN) return offline('Not paired yet.<br>On your Mac open <b>' + APP_NAME + ' → the phone button</b> and scan the QR code.');
   es && es.close(); connAt = Date.now();
-  es = new EventSource('/api/events?t=' + encodeURIComponent(TOKEN));
+  live = null; es = new EventSource('/api/events?' + (gaps < 3 ? 'd=1&' : '') + 't=' + encodeURIComponent(TOKEN));
   es.addEventListener('alert', ev => { try { const a = JSON.parse(ev.data); toast(`${a.title}: ${a.body}`); } catch { } });
-  es.addEventListener('telemetry', ev => {
+  const show = () => {
     lastMsg = Date.now(); offline(); $('#conn').classList.add('on');
-    snap = JSON.parse(ev.data); viz.update(snap); render(); offlineTold = false;
+    snap = LiveDiff.picture(live); viz.update(snap); render(); offlineTold = false;
     const tag = $('#hostTag'); tag.textContent = onServer() ? 'SERVER' : 'MAC'; tag.classList.toggle('hidden', !onServer());
+  };
+  es.addEventListener('telemetry', ev => { try { live = LiveDiff.start(JSON.parse(ev.data)); } catch { return; } liveN = +ev.lastEventId || 0; show(); });      // (a line that was cut can hand over half a picture: the next connection brings a whole one)
+  es.addEventListener('change', ev => {                 // only what is different since the last one (live-diff.js)
+    if (!live) return;
+    try { if (+ev.lastEventId !== ++liveN) throw 0; LiveDiff.apply(live, JSON.parse(ev.data)); if (gaps && ++fine > 20) gaps = fine = 0; } catch { gaps++; fine = 0; return connect(); }
+    show();
   });
   es.onerror = () => { $('#conn').classList.remove('on'); };
 }
@@ -222,8 +229,8 @@ setInterval(() => {
 }, 3000);
 // nothing stays connected while the page is out of sight, and it's live again the moment you come back
 document.addEventListener('visibilitychange', () => { if (document.hidden) { if (es) { es.close(); es = null; } } else if (!denied) { connect(); viz.wake(); } });
-connect();     // (live data doesn't wait for the history below, which can take a while)
-fetch('/api/history?t=' + encodeURIComponent(TOKEN)).then(r => { if (r.status === 401) { denied = true; if (es) es.close(); offline('This pairing key is no longer valid.<br>Scan the QR code in <b>' + APP_NAME + ' → the phone button</b> again.'); } }).catch(() => { });
+connect();
+fetch('/api/ping?t=' + encodeURIComponent(TOKEN)).then(r => { if (r.status === 401) { denied = true; if (es) es.close(); offline('This pairing key is no longer valid.<br>Scan the QR code in <b>' + APP_NAME + ' → the phone button</b> again.'); } }).catch(() => { });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && (!es || es.readyState !== 1)) connect(); });
 
 function render() {

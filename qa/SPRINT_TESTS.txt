@@ -50,3 +50,9 @@ python3 qa/sc/qa-phone-kept.py # words typed on the phone are never lost and nev
 node qa/ctl-box.test.js # the details panel's message box (real code of renderer/app.js, tiny fake page): refused and half-typed words stay with their own session, a refreshed session hands them and the open panel to the one that took over, an ended session never says "sent"
 node qa/refresh-exam.test.js # the exam of a refreshed session: questions with a fixed answer from the settings go in as they are; the writer never expects "it is not stated" and only what was asked; sources are not graded (no model, no network)
 node qa/qa-clutter.js # clutter removed: no "working 0" / "API errors 0" pills in the header, no icon row in grid chat tiles, no phone "Display ?" pill
+node qa/phone-live.test.js # the phone's live stream: only changes go out (3000 random pictures arrive as they were), older pages get whole pictures, a phone that stopped reading gets no queue; text packed, files not sent twice, tiny pairing check (21 checks)
+python3 qa/sc/qa-phone-live.py # the same in the real page (iPhone 15, WebKit): changes are shown, a lost message is noticed, after three gaps whole pictures, an older server works (9 checks)
+node qa/package-files.test.js # every module the app loads is in the package's file list (a missing one stops the installed app at its start)
+node qa/upload-full.test.js # a phone upload on a full disk answers with a reason and leaves no 0-byte file (4 checks)
+node qa/sc/qa-send-restart.js # the app is killed at a random moment while it types a message and gets it again under the same id: every message goes in exactly once (old code: 15 of 90 twice)
+node qa/uncaught.test.js # an error nobody caught is written down and the app goes on, instead of a window that stops it until someone clicks

@@ -14,6 +14,7 @@
 // Session ids here are "view:<peer name>:<id>". Nothing here touches Electron.
 const { spawn, execFile } = require('child_process');
 const http = require('http');
+const { packedText, ASK } = require('./packed-text');
 const { readPeers } = require('./peer-config');
 
 const PREFIX = 'view:';
@@ -75,9 +76,8 @@ function createLink(entry, onChange) {
     return new Promise((resolve, reject) => {
       const u = new URL(p, entry.url); u.searchParams.set('t', entry.token || '');
       const data = body ? Buffer.from(JSON.stringify(body)) : null;
-      const req = http.request(u, { method, timeout, headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {} }, res => {
-        let s = ''; res.setEncoding('utf8'); res.on('data', d => s += d);
-        res.on('end', () => { try { resolve(JSON.parse(s || '{}')); } catch { resolve({}); } });
+      const req = http.request(u, { method, timeout, headers: { ...ASK, ...(data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) } }, res => {
+        packedText(res, s => { try { resolve(JSON.parse(s || '{}')); } catch { resolve({}); } }, reject);
       });
       req.on('timeout', () => req.destroy(new Error('timeout'))); req.on('error', reject);
       if (data) req.write(data); req.end();

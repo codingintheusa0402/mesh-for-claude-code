@@ -6,6 +6,11 @@ Newest first. Older changes are in the git log.
 - Session refresh: a question about a general rule that is not in the handoff expected "the handoff does not say", so right answers failed and the whole refresh was paid for nothing. Such questions now stand in the settings with their answer (`"ask"`). An expected fact holds only what its question asks for, and where a fact was read is not graded. An answer that the short key calls wrong is judged once more by the handoff itself and counts as right only with words that really stand there (6 of 16 real cases).
 - Protected sessions: the new session's window is called "(new) <name>" until it is told to go on. A script's alert typed into it during the exam could be lost with it.
 - Chat room on the Mac: half-typed words and messages that were not sent go on to the session's next room when a refresh replaced its terminal.
+- A message goes in exactly once, also when the app is restarted or dies while it types it: message ids are kept on disk, and a message that was cut off is looked up in the session's own transcript before it is typed again (before: 15 of 90 went in twice).
+- An error nobody caught no longer stops the whole app behind an error window until someone clicks it away; it is written to update.log.
+- Phone: a photo that cannot be stored because the disk is full says so and leaves no empty file.
+- Broadcast list: a long session name wraps instead of adding a sideways scrollbar.
+- Phone: far less data. The page got the whole picture of all sessions (about 150 KB) every second, half a gigabyte an hour; it now gets it once and after that only what changed (about 4 KB). Text goes out packed, page files the phone already has are not sent again, opening the page no longer loads the list of all past sessions (1.5 MB), and a phone on a slow line gets the newest picture instead of a growing queue. The other Mac's regular question is packed too.
 - Less clutter: the header shows "working" and "API errors" only when there is something to count, chat tiles in the grid have no empty icon row, and the phone's Display button stays away while its state is unknown.
 - Phone: words that stand in the pane are not shown a second time in the session's sheet above it.
 - QA: `node qa/refresh-exam.test.js`, `node qa/refresh-flow.test.js B0`, `node qa/refreshfix2.test.js`, `python3 qa/sc/qa-phone-kept.py`.
