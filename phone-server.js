@@ -235,7 +235,7 @@ function createPhoneServer(ctx) {
       // from the iPhone: the file belongs on the machine that runs the session / terminal it's attached to
       if ((b.sid && remote(b.sid)) || (b.term && peer && peer.ownsTerm(b.term)))
         return json(res, 200, await peer.upload(b.name, b.b64).catch(e => ({ ok: false, err: `${peer.label()}: ${e.message}` })));
-      const name = path.basename(String(b.name || 'file')).replace(/[^\w.\- ]+/g, '_').slice(-80) || 'file';
+      const name = path.basename(String(b.name || 'file')).replace(/[^\p{L}\p{N}_.\- ]+/gu, '_').slice(-80) || 'file';
       const dir = path.join(os.tmpdir(), 'claude-mesh-paste'); fs.mkdirSync(dir, { recursive: true });
       const f = path.join(dir, `${Date.now().toString(36)}-${name}`);
       try { fs.writeFileSync(f, Buffer.from(String(b.b64 || ''), 'base64')); } catch (e) { try { fs.unlinkSync(f); } catch { } return json(res, 200, { ok: false, err: e && e.code === 'ENOSPC' ? 'the Mac has no free disk space left' : 'the file could not be saved: ' + ((e && e.code) || 'error') }); }   // no half-written file, a reason the phone can show

@@ -59,3 +59,6 @@ node qa/uncaught.test.js # an error nobody caught is written down and the app go
 node qa/unseen-paint.test.js # nobody can see the window: it repaints every 10 s (at once when seen again), notices are never late
 node qa/qa-ux.js # look-and-feel: no scrollbar under the dock tabs, schedules status cleared on error, plain wording in the session panel, usage shows >999% and <1% instead of absurd or zero values (5 checks)
 python3 qa/sc/qa-seg-rest.py # the sliding highlight of the header switches comes to rest (old code: a frame loop that never ended, day and night)
+node qa/upload-name.test.js # an uploaded file keeps the letters of its name (Korean, accents), only unsafe characters become _
+node qa/usage-offline.test.js # a failed plan-usage request (offline, timeout) still falls back to the status-line limits
+node qa/notify-watching.test.js # no finished/error/waiting banner for the session you are looking at (window focused and that session open); others and unfocused still notify once

@@ -280,7 +280,7 @@ function createCore(opts) {
     usageBusy = true; usageAt = Date.now();
     try {
       const tok = opts.getToken ? await opts.getToken() : null;
-      if (tok) {
+      if (tok) try {                                                  // offline / timeout: on to the status-line fallback, not out of the function
         const r = await fetch('https://api.anthropic.com/api/oauth/usage', { headers: { Authorization: 'Bearer ' + tok, 'anthropic-beta': 'oauth-2025-04-20' }, signal: AbortSignal.timeout(15000) });
         if (r.ok) {
           const d = await r.json();
@@ -300,7 +300,11 @@ function createCore(opts) {
           }
           if (limits.length) { usage = { limits, credits, at: Date.now(), src: 'api', monthly: monthlyFrom(limits) }; return usage; }
         }
-      }
+      } catch { }
+      // The request failed. The last real answer stays (with its own time) for 8 hours or until its week ends: the status-line file knows no
+      // model limits and can be hours old, written by a session that did nothing since (2026-12-25: it said 47 % when 65 % were used).
+      const wk = usage && usage.src === 'api' && usage.limits.find(l => l.kind === 'weekly_all');
+      if (wk && Date.now() - usage.at < 8 * 3600e3 && (!wk.resetsAt || Date.now() < wk.resetsAt)) return usage;
       // fallback: rate_limits from the newest status-line payload (session + week only)
       const j = JSON.parse(fs.readFileSync(path.join(HOME, '.claude', 'state', 'mesh-statusline.json'), 'utf8')).rate_limits || {};
       const L = []; if (j.five_hour) L.push({ label: 'Session', kind: 'session', group: 'session', used: j.five_hour.used_percentage, resetsAt: j.five_hour.resets_at * 1000 });

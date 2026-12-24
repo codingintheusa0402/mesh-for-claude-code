@@ -1645,13 +1645,13 @@ function notifyTransitions() {
   for (const sid of doneSids) if (!live.has(sid)) { doneSids.delete(sid); saveDone(); }
   for (const s of snap.sessions) {
     const p = prevHealth.get(s.sid);
+    const watching = document.hasFocus() && (s.sid === selected || (s.owner && s.owner === activeTerm && document.body.dataset.view !== 'mesh'));
     if (p && p !== s.health) {
       const busy = h => h === 'working' || h === 'quiet';
-      const watching = document.hasFocus() && (s.sid === selected || (s.owner && s.owner === activeTerm && document.body.dataset.view !== 'mesh'));
       if (busy(p) && (s.health === 'idle' || s.health === 'waiting' || s.health === 'error') && !watching) { doneSids.add(s.sid); saveDone(); renderList(); }
       else if (busy(s.health) && doneSids.has(s.sid)) seen(s.sid);   // picked up again elsewhere
     }
-    if (p && p !== s.health && bell) {
+    if (p && p !== s.health && bell && !watching) {      // a session you are looking at needs no banner
       if (p === 'working' && s.health === 'idle') window.api.notify(`✓ ${s.name}`, `Finished · ${fmtTok(s.todayTok)} tokens today`);
       if (s.health === 'error') window.api.notify(`⚠ ${s.name}`, s.lastError || 'API error');
       if (s.health === 'waiting') window.api.notify(`… ${s.name}`, 'Needs your input');

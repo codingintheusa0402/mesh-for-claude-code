@@ -16,7 +16,7 @@
   // Small animated pictures come from the picture's frame sheet (avatars.js: its loop as 8 x 8 cells in one JPEG) and one
   // clock picks the frame for all of them, from the time of day plus a per-picture offset. So a list, board or room that
   // is rebuilt on every status change shows the same frame right away instead of starting the GIF over, all windows agree,
-  // and pictures that started together are not in step. One 10 fps timer, paused while the window is hidden.
+  // and pictures that started together are not in step. One 10 fps timer, paused while the window is hidden or nobody is at the Mac.
   const phaseOf = f => { let h = 0; for (const c of String(f)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 1000) / 1000; };
   const frameAt = (sh, ph) => Math.floor(Date.now() / 1000 * sh.fps + ph * sh.n) % sh.n;
   const posOf = (i, cols) => { const k = Math.max(1, cols - 1); return `${(i % cols) / k * 100}% ${Math.floor(i / cols) / k * 100}%`; };
@@ -29,7 +29,7 @@
   const watched = new Set(), io = window.IntersectionObserver ? new IntersectionObserver(es => { for (const x of es) x.target._vis = x.isIntersecting; }) : null;
   setInterval(() => { for (const el of watched) if (!el.isConnected) { io.unobserve(el); watched.delete(el); } }, 5000);
   setInterval(() => {
-    if (document.hidden || !sheets.length) return;
+    if (document.hidden || !sheets.length || document.body.classList.contains('unseen')) return;      // unseen: nobody at the Mac (app.js)
     const now = Date.now() / 1000;
     for (const el of sheets) {
       if (io && !el._io) { el._io = 1; el._vis = true; watched.add(el); io.observe(el); }
