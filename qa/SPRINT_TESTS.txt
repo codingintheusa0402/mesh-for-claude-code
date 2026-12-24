@@ -1,20 +1,2 @@
 node qa/qa-session-alias.js # session aliases: both names of a renamed session hit the same settings, handoff folder, lineage, limit fallback, picture and the one session (delivered once); a third session is untouched; with no alias every answer equals the old code
 node local/qa/qa-rename-alias-rules.js # a renamed session keeps its rules code and RULES.md (no new registry entry or rules folder); session_target.py finds one pane or session id by either name and refuses when none or several answer
-node qa/qa-fallback-fix.js probe # the Opus probe waits for the claude path; a failed probe is a "no" and never throws out of the tick
-node qa/qa-fallback-fix.js stale # an active entry older than 12 h is closed with nothing typed, one log line and one alert that names the session and its configured model
-node qa/qa-fallback-fix.js retry # outage fallback, both directions: 3 tries, then stop and alert once; the count restarts when the cause changes
-node qa/qa-fallback-fix.js limit # per-session limit fallback: 3 tries then one alert, nothing typed mid-turn, no retyping while the model report lags
-node qa/qa-fallback-fix.js flood # a tick that throws the same error again and again raises one alert, not one log line per tick
-node qa/qa-fallback-fix.js log # the fallback log trims itself and counts a repeated line instead of writing it again
-node qa/qa-fallback-fix.js screen # /model is typed only into a proven empty input box, never into a menu, a draft, a sub-agent box or another screen
-node qa/qa-fallback-question.js screen # "Switch model?" is recognised word for word on the real screen; "No" marked, another family, another question or a quoted one is not taken for it
-node qa/qa-fallback-question.js answer # all four ways /model is typed (outage, back, weekly limit, back): the question gets one Enter, the default model stays as it was
-node qa/qa-fallback-question.js never # no key for any other dialog, for "No" marked, for another family, or for a /model typed by a person
-node qa/qa-fallback-question.js late # a question that comes late, or only after the turn, is answered at a later tick, and no second /model is typed before that; without a question Mesh stops watching after 2 minutes
-node qa/qa-fallback-question.js restart # the app restarted in between: the new run answers the question, one Enter per tick and never more than three in all
-node qa/qa-fallback-question.js giveup # three Enters without effect: one alert, then nothing more; it goes on once a person has answered
-node qa/qa-fallback-question.js outage # an outage with 12 sessions that all get the question: all moved and moved back, one Enter each; an unknown question holds two at most
-node qa/qa-fallback-question.js overlap # after an outage no session goes back to a model whose weekly limit is used up
-node qa/qa-fallback-question.js marks # limitFallback.at 97, early reset, reset time, no ping-pong, a session put back by hand, numbers that are not allowed
-node qa/qa-fallback-question-tmux.js # main.js' own send and fallback code on a throwaway tmux server: asked, answered, app restarted, scrolled back; a terminal inside the app; a Terminal.app tab
-node qa/qa-async-values.js # no call in the app uses a Promise as if it were the value (on the old code it finds the probe bug)

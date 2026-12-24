@@ -2,16 +2,6 @@
 
 Newest first. Older changes are in the git log.
 
-## 2026-12-24 — The model fallback never leaves a session at "Switch model?"
-- When a conversation is cached, Claude Code answers a typed `/model <id>` with the question "Switch model?" and waits for a person; the input box is gone and the session stands still. Mesh now answers the question of its own `/model`, for the outage fallback and the limit fallback, there and back: one Enter per check, three at most, and no second `/model` into a session before the last one is through. What it typed is written down before the first key, so a question that comes late, or while the app restarts, is answered too, and the default model for new sessions is put back in that case as well.
-- Only exactly this question is answered, word for word, with "Yes" marked and the model family Mesh typed. Any other dialog, the same options under another text, "No" marked, or a `/model` you typed yourself gets no key.
-- After three tries, or three checks with a screen Mesh does not answer, it stops with one alert that names the session and what to press. While two sessions are held like that, `/model` is typed into no other one, and sessions named in `limitFallback` come last, so a question worded differently one day cannot stop them all.
-- `/model` is no longer typed into a session whose screen cannot be read. Terminals inside the app and Terminal.app tabs are read now (before, `/model` was typed there without looking).
-- After an outage no session goes back to a model whose weekly limit is used up. A session that its own limit moved off Opus is not part of an Opus outage; one that its limit moved onto Opus is, and it returns to that very model.
-- New `limitFallback.at` (50 to 100, default 100): the percentage at which a named session is moved. New `limitFallback.backBelow` (default 50): it goes back as soon as the limit is under this number, also before the reset time. No ping-pong: once back, it is moved again only when the limit reaches `at` anew, and a session you put back by hand is left there until the limit is used up.
-- The outage check works again: it now waits for its values before it decides (before, it never saw an outage). A switch that still fails after three tries ends with one alert, not a new try every check. Entries left over from an old outage are closed without typing anything into a session, and `/model` is typed only into an empty input box.
-- QA: `node qa/qa-fallback-question.js`, `node qa/qa-fallback-question-tmux.js` (its own tmux server), `node qa/qa-fallback-fix.js`, `node qa/qa-async-values.js`.
-
 ## 2026-12-24 — A renamed session keeps everything (aliases)
 - Optional `aliases` in `mesh.local.json`: `{ "<name shown>": ["<older name>"] }`. Every name of an entry means the same session and it is shown under the first one, so a session that is renamed (`/rename`, a new `-n`) keeps its refresh mode, model, launch flags, working-hours and no-park patterns, handoff folder, lineage, limit fallback and picture. Without it a new name looked like a new session: default settings, a second handoff folder, a new lineage.
 - One helper, `session-alias.js`, used where a session is looked up by name (snapshot, refresh settings, handoff and lineage folders, limit fallback, pictures, reports). A session in the snapshot carries `aka` (its other names) for scripts.

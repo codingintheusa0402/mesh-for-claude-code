@@ -1779,49 +1779,12 @@ function watchDuplicates(snap) {
 let fallback = null, fallbackAt = 0;
 function initFallback() {
   const conf = { ...(require('./mesh-name').modelFallback || {}), limitFallback: require('./mesh-name').limitFallback };
-  // A session's screen as it is now, colours kept: { text, scrolled } or { why }. A tmux pane: its real screen, also while someone
-  // has scrolled back in it. A terminal inside the app: the window's own copy. A Terminal.app tab: its visible text (no colours).
-  const READY = require('./pane-ready'), paneOf = s => s.owner ? null : s.pane || tmuxPaneForTty(s.tty);
-  const screenOf = async sid => {
-    const s = liveSession(sid); if (!s) return { why: 'the session is not running' };
-    try {
-      const pane = paneOf(s), p = s.owner && ptys.get(s.owner);
-      if (p) { const r = await termSnapshot(s.owner); if (r && r.screen) return { text: READY.fromXterm(r.screen).split('\n').slice(-(p.proc.rows || 50)).join('\n') }; }
-      else if (pane) {
-        const out = execFileSync(TMUX, ['display-message', '-p', '-t', pane, '#{pane_in_mode}', ';', 'capture-pane', '-p', '-e', '-t', pane], { timeout: 5000, env: TMUX_ENV }).toString(), nl = out.indexOf('\n');
-        return { text: out.slice(nl + 1), scrolled: out.slice(0, nl).trim() !== '0' };
-      } else if (s.tty && s.kind !== 'bg') { const r = await osa(terminalTabScript(s.tty, ['return contents of t'])); if (r.ok && r.out && r.out !== 'notfound') return { text: r.out }; }
-    } catch { return { why: 'its screen could not be read' }; }
-    return { why: 'its screen cannot be read from here' };
-  };
   fallback = require('./model-fallback')({ userData: app.getPath('userData'), getSnap: () => lastSnap, sendToSession, alert: alertOwner,
     getLimits: () => core.usage(),
-    // May "/model" be typed into this session now? Only with the empty input box on its screen (pane-ready.js): a pick-one
-    // list, a limit or sign-in screen, typed text, a scrolled-back terminal all answer no. (Before 2026-12-24 a list of dialog
-    // words decided: a screen it did not know passed, and "upgrade" in a limit notice blocked the switch it was made for.)
-    // A session whose screen cannot be read gets none: nobody would see the question /model may ask there.
-    ready: async sid => { const v = await screenOf(sid); if (v.text == null) return { ok: false, why: v.why };
-      if (v.scrolled) return { ok: false, why: 'its terminal is scrolled back (tmux copy mode)' };
-      if (paneChoiceText(v.text.replace(/\x1b\[[\d;]*m/g, ''))) return { ok: false, why: 'it is waiting for you to pick an option' };
-      return READY.check(v.text); },
-    screen: screenOf,
-    // Enter for the question that a typed /model opened: only if same(text) holds for the screen as it is at this moment
-    enter: async (sid, same) => {
-      const v = await screenOf(sid), s = liveSession(sid); if (!s || v.text == null || !same(v.text)) return { ok: false, changed: true };
-      const pane = paneOf(s); if (s.owner) { ptys.get(s.owner).proc.write('\r'); return { ok: true }; }
-      if (!pane) return osa(terminalTabScript(s.tty, ['do script "" in t']));
-      execFileSync(TMUX, ['if-shell', '-F', '-t', pane, '#{pane_in_mode}', `send-keys -t ${pane} -X cancel`, ';', 'send-keys', '-t', pane, 'Enter'], { timeout: 5000, env: TMUX_ENV });   // scrolled back: a key would go to tmux
-      return { ok: true }; },
-    // the model a session runs on when nothing overrides it: the one chosen for it (refresh settings), else "model" in the
-    // --settings file it was started with, else the default for new sessions. Text for an alert, never typed anywhere.
-    configuredModel: name => { const own = refresher && refresher.models()[name]; if (own) return `${own} (chosen for this session)`;
-      const s = ((lastSnap && lastSnap.sessions) || []).find(x => x.name === name && !x.onPeer);
-      try { const cmd = s && s.pid && process.platform !== 'win32' ? execFileSync('/bin/ps', ['-o', 'command=', '-p', String(s.pid)], { timeout: 3000 }).toString() : '';
-        const f = /\s--settings[= ](\S+)/.exec(cmd), m = f && JSON.parse(fs.readFileSync(f[1].replace(/^~(?=\/)/, HOME), 'utf8')).model; if (m) return `${m} (its settings file)`; } catch { }
-      try { const m = JSON.parse(fs.readFileSync(path.join(HOME, '.claude', 'settings.json'), 'utf8')).model; if (m) return `${m} (the default for new sessions)`; } catch { }
-      return ''; },
-    // claudeBin gives a Promise: model-fallback.js awaits it (until 2026-12-24 it did not, and every probe threw)
-    claudeBin: () => core.resolveClaude(), conf, log: require('./model-fallback').fileLog(path.join(app.getPath('userData'), 'model-fallback.log')) });
+    dialogOn: sid => { const s = liveSession(sid); if (!s || !s.pane || s.owner) return false; if (paneChoice(s.pane)) return true;       // a pick-one list, or any confirm/accept prompt in the last lines
+      let out = ''; try { out = execFileSync(TMUX, ['capture-pane', '-p', '-t', s.pane], { timeout: 5000, env: TMUX_ENV }).toString(); } catch { return false; }
+      return /\(y\/n\)|\[y\/n\]|enter to confirm|esc to cancel|press enter to|upgrade|add (extra )?(usage|credits)|buy (extra )?(usage|credits)/i.test(out.split('\n').filter(l => l.trim()).slice(-12).join('\n')); },
+    claudeBin: () => core.resolveClaude(), conf, log: line => { try { fs.appendFileSync(path.join(app.getPath('userData'), 'model-fallback.log'), new Date().toISOString() + ' ' + line + '\n'); } catch { } } });
 }
 function alertOwner(title, step) {
   try { new Notification({ title, body: step, silent: false }).show(); } catch { }
