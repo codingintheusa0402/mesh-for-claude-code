@@ -10,6 +10,8 @@ Newest first. Older changes are in the git log.
 - An error nobody caught no longer stops the whole app behind an error window until someone clicks it away; it is written to update.log.
 - Phone: a photo that cannot be stored because the disk is full says so and leaves no empty file.
 - Broadcast list: a long session name wraps instead of adding a sideways scrollbar.
+- The sliding highlight of the header switches no longer animates for ever: it watched its own changes and asked for a new frame 60 times a second from the start on.
+- The window rests when nobody can see it: hidden, covered, or nobody at the Mac for 10 minutes, it repaints every 10 seconds instead of every second (and at once when it is looked at again). Notices and sounds are not delayed.
 - Phone: far less data. The page got the whole picture of all sessions (about 150 KB) every second, half a gigabyte an hour; it now gets it once and after that only what changed (about 4 KB). Text goes out packed, page files the phone already has are not sent again, opening the page no longer loads the list of all past sessions (1.5 MB), and a phone on a slow line gets the newest picture instead of a growing queue. The other Mac's regular question is packed too.
 - Less clutter: the header shows "working" and "API errors" only when there is something to count, chat tiles in the grid have no empty icon row, and the phone's Display button stays away while its state is unknown.
 - Phone: words that stand in the pane are not shown a second time in the session's sheet above it.

@@ -32,7 +32,7 @@ async function loadSchedules() {
   const b = $('#scBody'); if (!b) return;
   const [jobs, infra, gasC] = await Promise.all([window.api.sched.list(), window.api.sched.infra(), window.api.gas.cached()]);
   schedData = jobs; if (schedData && !schedData.error) { schedData.infra = infra; schedData.gas = gasC; schedData.gasDue = await window.api.gasDue?.list?.().catch(() => null); }
-  if (schedData.error) { b.innerHTML = `<div class="sc-dim">Couldn't read schedules: ${esc(schedData.error)}</div>`; return; }
+  if (schedData.error) { const s0 = $('#scSrv'); if (s0) s0.textContent = ''; b.innerHTML = `<div class="sc-dim">Couldn't read schedules: ${esc(schedData.error)}</div>`; return; }
   const srv = $('#scSrv'); srv.textContent = schedData.server.reachable ? '● server online' : '● server unreachable — showing Mac only'; srv.className = 'sc-srv ' + (schedData.server.reachable ? 'ok' : 'bad');
   renderSchedules();
 }

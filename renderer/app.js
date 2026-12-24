@@ -243,18 +243,28 @@ viz.onMerge = async (sid, to) => {
   await window.api.groups.create(name, [to.sid, sid]); toast(`Portal opened: ${name} (double-click it in Sessions to rename)`);
 };
 viz.onGroup = (gid, collapsed) => { window.api.groups.update(gid, { collapsed }); if (snap.groups && snap.groups[gid]) snap.groups[gid].collapsed = collapsed; renderList(); };   // a portal clicked on the mesh
-window.api.onVisible(v => { viz.offscreen = !v; document.body.classList.toggle('unseen', !v); glowAll(); if (v) { viz.wake(); for (const [, t] of terms) if (termVisible(t)) flushTerm(t); } });
+window.api.onVisible(v => { viz.offscreen = !v; document.body.classList.toggle('unseen', !v); glowAll(); if (v) { viz.wake(); for (const [, t] of terms) if (termVisible(t)) flushTerm(t); if (paintedAt) paintSnap(); } });
 
 // ---------------- telemetry ----------------
-window.api.onTelemetry(s => {
+// Nobody can see the window (hidden, covered, or nobody at the Mac for 10 min): the page is painted every 10 s, and at once when it is seen again.
+// Until 2026-12-25 every second, ~100 ms of layout and painting each time, day and night. Notices and sounds keep their second.
+const UNSEEN_PAINT_MS = 10000; let paintedAt = 0;
+function onSnap(s) {
   snap = s;
   if (s.ready) $('#loading').style.display = 'none';
-  if (window.refreshMigrate) window.refreshMigrate(s.sessions);   // a refreshed session keeps its orbit (refresh-ui.js)
+  if ((document.hidden || viz.offscreen) && Date.now() - paintedAt < UNSEEN_PAINT_MS) return notifyTransitions();
+  paintSnap();
+}
+function paintSnap() {
+  paintedAt = Date.now();
+  if (window.refreshMigrate) window.refreshMigrate(snap.sessions);   // a refreshed session keeps its orbit (refresh-ui.js)
   followSelected();
-  viz.update(s);
+  viz.update(snap);
   renderHeader(); renderList(); renderToday(); renderPanel(); syncPeerTerms(); syncTermTitles(); notifyTransitions(); renderRail(); renderBoard();
   if (window.chatTheme) window.chatTheme.update();
-});
+}
+window.api.onTelemetry(onSnap);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && paintedAt) paintSnap(); });
 
 // memory of each machine, as Activity Monitor's "Memory Used"; the bar turns amber/red with macOS memory pressure
 // "MacBook" / "MacMini" (peer.json labels) → how macOS names them
@@ -803,7 +813,7 @@ function renderCtl() {
       ${owned ? '<button class="danger" id="cKill">Kill</button>' : ''}
     </div>
     <div class="note">${peer ? (live ? `Runs on ${esc(s.hostLabel)}: prompts are passed to it over Tailscale.` : `${esc(s.hostLabel)} is offline or this session can’t be reached.`) : owned ? `Runs inside ${esc(APP_NAME)} — keystrokes go straight to its terminal.` :
-      ext && s.pane ? 'Runs in a tmux pane on this Mac (keeps running when ' + APP_NAME + ' restarts). Prompts are typed into it with tmux send-keys.' :
+      ext && s.pane ? 'Runs in a tmux pane on this Mac (keeps running when ' + APP_NAME + ' restarts). Prompts are typed into it.' :
       ext ? 'Lives in a Terminal.app window. Prompts are typed into that tab via AppleScript (first use asks for Automation permission). Multi-line text is sent as one line.' :
       'Background job — view only.'}</div></div>`;
   const send = async (text) => {

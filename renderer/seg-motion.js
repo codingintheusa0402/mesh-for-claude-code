@@ -50,8 +50,9 @@
     };
     seg.addEventListener('pointerup', up); seg.addEventListener('pointercancel', up);
     seg.addEventListener('click', e => { if (seg._skipClick) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
-    // the chosen option changes (click, keyboard shortcut, another window): slide there
-    new MutationObserver(() => { look(); toActive(false); track(420); }).observe(seg, { subtree: true, attributes: true, attributeFilter: ['class'] });
+    // the chosen option changes (click, keyboard shortcut, another window): slide there. The highlight's own class ("instant", set on every
+    // frame of track) is no such change: watching it too kept this going for ever, 60 times a second, from the first click on (until 2026-12-25)
+    new MutationObserver(ch => { if (ch.every(m => m.target === thumb)) return; look(); toActive(false); track(420); }).observe(seg, { subtree: true, attributes: true, attributeFilter: ['class'] });
     new MutationObserver(() => look()).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // theme change
     new ResizeObserver(() => toActive(true)).observe(seg);
     look(); toActive(true);

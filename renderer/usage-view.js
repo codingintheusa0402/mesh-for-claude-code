@@ -14,7 +14,7 @@
   function change(c) {
     if (!c.prev) return `<span class="uc-d">No data for ${esc(c.vs)}</span>`;
     const p = Math.round((c.tok - c.prev) / c.prev * 100);
-    return `<span class="uc-d">${p === 0 ? 'Same as' : `${p > 0 ? '▲' : '▼'} ${Math.abs(p)}% vs`} ${esc(c.vs)}</span>`;
+    return `<span class="uc-d">${p === 0 ? 'Same as' : `${p > 0 ? '▲' : '▼'} ${Math.abs(p) > 999 ? '>999' : Math.abs(p)}% vs`} ${esc(c.vs)}</span>`;
   }
   const cards = d => `<div class="u-cards">${['today', 'week', 'month'].map(k => { const c = d.cards[k]; return `<div class="u-card"><div class="uc-l">${esc(c.label)}</div><div class="uc-n">${fmt(c.tok)}</div>${change(c)}${c.note ? `<div class="uc-note">${esc(c.note)}</div>` : ''}</div>`; }).join('')}</div>`;
 
@@ -67,7 +67,7 @@
     const hasF = e => (e.flags && e.flags.length) || (e.children || []).some(hasF);
     if (only && !r.top.some(hasF)) return `<div class="u-empty">No flagged sessions in this period.</div>`;
     const row = (s, id, sub) => { const g = s.gens && s.gens.length > 1 ? ` <em class="u-gens">${s.gens.length} gens</em>` : '', m = s.setModel ? ` <em class="u-gens">→ ${esc(MODEL[s.setModel] || s.setModel)}</em>` : '';
-      return `<button class="u-row${sub ? ' u-sub' : ''}" data-i="${id}" title="${esc(s.project)} · ${fmt(s.tok)} tokens · ${Math.round(s.tok / r.total * 100)}% · ${esc(MODEL[famOf(s.model)] || '')}"><span class="u-name"><span class="u-nt">${sub ? '└ ' : ''}${esc(s.name)}</span>${g}${m}${chip(s)}</span><span class="u-track">${famBar(s, max)}</span><span class="u-val">${fmt(s.tok)}<i>${Math.round(s.tok / r.total * 100)}%</i></span></button>`; };
+      return `<button class="u-row${sub ? ' u-sub' : ''}" data-i="${id}" title="${esc(s.project)} · ${fmt(s.tok)} tokens · ${Math.round(s.tok / r.total * 100)}% · ${esc(MODEL[famOf(s.model)] || '')}"><span class="u-name"><span class="u-nt">${sub ? '└ ' : ''}${esc(s.name)}</span>${g}${m}${chip(s)}</span><span class="u-track">${famBar(s, max)}</span><span class="u-val">${fmt(s.tok)}<i>${Math.round(s.tok / r.total * 100) || '&lt;1'}%</i></span></button>`; };
     return r.top.map((s, i) => only && !hasF(s) ? '' : row(s, i) + (s.children || []).map((c, j) => only && !(c.flags && c.flags.length) ? '' : row(c, i + '.' + j, true)).join('')).join('')
       + (r.otherN && !only ? `<div class="u-rest">${r.otherN} more session${r.otherN > 1 ? 's' : ''}: ${fmt(r.other)}</div>` : '');
   }
@@ -86,7 +86,7 @@
   function models(d) {
     const tot = d.models.reduce((a, m) => a + m.tok, 0) || 1, cr = d.models.reduce((a, m) => a + m.cr, 0);
     return `<div class="u-mbar">${d.models.map(m => `<span title="${esc(MODEL[m.family])} ${fmt(m.tok)}" style="width:${m.tok / tot * 100}%;background:${famColor(m.family)}"></span>`).join('')}</div>
-      ${d.models.map(m => `<div class="u-mrow"><i style="background:${famColor(m.family)}"></i><span class="u-mn">${esc(MODEL[m.family])}</span><span class="u-val">${fmt(m.tok)}<i>${Math.round(m.tok / tot * 100)}%</i></span><span class="u-dim u-msplit">${fmt(m.out)} out · ${fmt(m.inp + m.cw)} in · ${fmt(m.cr)} cache read</span></div>`).join('')}
+      ${d.models.map(m => `<div class="u-mrow"><i style="background:${famColor(m.family)}"></i><span class="u-mn">${esc(MODEL[m.family])}</span><span class="u-val">${fmt(m.tok)}<i>${Math.round(m.tok / tot * 100) || '&lt;1'}%</i></span><span class="u-dim u-msplit">${fmt(m.out)} out · ${fmt(m.inp + m.cw)} in · ${fmt(m.cr)} cache read</span></div>`).join('')}
       ${d.models.length ? `<div class="u-dim u-note">This week. Cache reads are ${Math.round(cr / tot * 100)}% of all tokens. Fable uses the weekly limit faster than the others.</div>` : '<div class="u-empty">No tokens used this week yet.</div>'}`;
   }
   const span = (a, b) => `${stamp(a)} – ${b > Date.now() - 3600e3 ? 'now' : stamp(b)}`;

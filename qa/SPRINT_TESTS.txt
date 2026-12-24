@@ -56,3 +56,6 @@ node qa/package-files.test.js # every module the app loads is in the package's f
 node qa/upload-full.test.js # a phone upload on a full disk answers with a reason and leaves no 0-byte file (4 checks)
 node qa/sc/qa-send-restart.js # the app is killed at a random moment while it types a message and gets it again under the same id: every message goes in exactly once (old code: 15 of 90 twice)
 node qa/uncaught.test.js # an error nobody caught is written down and the app goes on, instead of a window that stops it until someone clicks
+node qa/unseen-paint.test.js # nobody can see the window: it repaints every 10 s (at once when seen again), notices are never late
+node qa/qa-ux.js # look-and-feel: no scrollbar under the dock tabs, schedules status cleared on error, plain wording in the session panel, usage shows >999% and <1% instead of absurd or zero values (5 checks)
+python3 qa/sc/qa-seg-rest.py # the sliding highlight of the header switches comes to rest (old code: a frame loop that never ended, day and night)
