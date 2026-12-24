@@ -21,6 +21,7 @@ const LOCAL = { proveFor: 'all', ctxCap: 220000, loopCap: 160000, archive: P('ar
   launchArgs: { Earner: '--effort xhigh --settings ~/earner/earner.settings.json', Routine: '--strict-mcp-config --mcp-config ~/empty-mcp.json' } };
 const writeLocal = (over = {}) => fs.writeFileSync(P('local.json'), JSON.stringify({ ...LOCAL, ...over }, null, 1));
 writeLocal();
+if (process.env.QA_LOCAL_TEXT != null) fs.writeFileSync(P('local.json'), process.env.QA_LOCAL_TEXT);   // a damaged team file, in a run of its own (it is read once, when the module is loaded)
 // the process list: the module asks `ps -axo pid=,ppid=,%cpu=,command=`; rows come from a file each world can rewrite
 fs.writeFileSync(P('ps'), `#!/bin/sh\n[ "$1" = "-axo" ] || exit 1\ncat "${P('ps.rows')}"\n`, { mode: 0o755 });
 const setProcs = rows => fs.writeFileSync(P('ps.rows'), ['1 0 0.0 /sbin/launchd'].concat(rows || []).join('\n') + '\n');
