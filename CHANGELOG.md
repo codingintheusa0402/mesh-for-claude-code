@@ -2,6 +2,12 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-25 — A fair exam for a refreshed session, and no script talks to the wrong window
+- Session refresh: a question about a general rule that is not in the handoff expected "the handoff does not say", so right answers failed and the whole refresh was paid for nothing. Such questions now stand in the settings with their answer (`"ask"`). An expected fact holds only what its question asks for, and where a fact was read is not graded. An answer that the short key calls wrong is judged once more by the handoff itself and counts as right only with words that really stand there (6 of 16 real cases).
+- Protected sessions: the new session's window is called "(new) <name>" until it is told to go on. A script's alert typed into it during the exam could be lost with it.
+- Phone: words that stand in the pane are not shown a second time in the session's sheet above it.
+- QA: `node qa/refresh-exam.test.js`, `node qa/refresh-flow.test.js B0`, `node qa/refreshfix2.test.js`, `python3 qa/sc/qa-phone-kept.py`.
+
 ## 2026-12-25 — Words you typed stay with their session, also when it is refreshed
 - Phone: when several quick messages were refused, only the last one came back. Now all do, one after the other, with their attachments. They and half-typed words survive the switch between Chat and Terminal, a look at another session, a reload of the page and a refresh of the session.
 - Phone: when the open session was refreshed, the pane jumped to some other session. It now goes on with the one that took over. The Mac window's details panel does the same.

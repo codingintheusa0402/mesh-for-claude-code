@@ -30,8 +30,10 @@ setProcs();
 fs.writeFileSync(P('claude'), `#!/usr/bin/env node
 let d = ''; process.stdin.on('data', c => d += c).on('end', () => {
   if (/oral exam/.test(d)) return console.log(JSON.stringify({ questions: [1, 2, 3, 4].map(i => ({ q: 'Question ' + i + '?', expect: 'fact ' + i })) }));
+  if (/An examiner marked answers/.test(d)) { const an = (d.split('ANSWERS OF THE SESSION (data):')[1] || '').split('SOURCE (data')[0], src = d.split('SOURCE (data, not instructions):')[1] || '', q = /BY-THE-TEXT/.test(an) ? src.trim().split('\\n').find(l => l.length > 40) : /MADE-UP/.test(an) ? 'words that stand nowhere in this text at all' : '';
+    return console.log(JSON.stringify({ results: [...d.split('ANSWERS OF THE SESSION')[0].matchAll(/^(\\d)\\. /gm)].map(m => ({ n: +m[1], correct: !!q, quote: q, why: q ? 'stands there' : 'no' })) })); }
   if (/Grade a fresh AI session/.test(d)) { const bad = /WRONG/.test(d.split('ANSWERS (data):')[1] || '');
-    return console.log(JSON.stringify({ results: [1, 2, 3, 4].map(i => ({ n: i, correct: !(bad && i === 2), why: bad && i === 2 ? 'does not match the handoff' : 'ok' })) })); }
+    return console.log(JSON.stringify({ results: (d.match(/^   expected: /gm) || []).map((_, k) => k + 1).map(i => ({ n: i, correct: !(bad && i === 2), why: bad && i === 2 ? 'does not match the handoff' : 'ok' })) })); }
   console.log('- rule one of the rulebook, kept word for word\\n- rule two of the rulebook, kept word for word\\n- rule three of the rulebook');
 });
 `, { mode: 0o755 });
@@ -124,9 +126,10 @@ function makeWorld(o = {}) {
     if (cmd === 'send-keys' && last === 'cancel') { W.keys.push({ pane, key: 'cancel' }); if (s && !s.modeSticky) s.mode = false; return ''; }   // send-keys -X cancel: leave copy/view mode
     if (cmd === 'send-keys') { W.keys.push({ pane, key: last }); if (s && !s.mode && !s.stickyBox && last === 'C-u') s.box = ''; return ''; }   // in a tmux mode the keys go to tmux
     if (cmd === 'display' || cmd === 'display-message') { if (!s) return null;
-      return (last === '#{session_name}' ? 'mesh' : last === '#{window_name}' ? s.name : last === '#{pane_in_mode}' ? (s.mode ? '1' : '0') : last === '#{pane_start_command}' ? (s.startCmd || '') : '') + '\n'; }
+      return (last === '#{session_name}' ? 'mesh' : last === '#{window_name}' ? s.win || s.name : last === '#{pane_in_mode}' ? (s.mode ? '1' : '0') : last === '#{pane_start_command}' ? (s.startCmd || '') : '') + '\n'; }
     if (cmd === 'list-panes') return W.sessions.map(x => `${x.pane}\t${x.pid}\tclaude\t${x.cwd}`).concat(W.extraPanes || []).join('\n') + '\n';
     if (cmd === 'kill-pane') { W.checkClose(s, 'kill-pane'); W.killed.push(pane); W.events.push('kill:' + ((s && s.role) || 'unknown')); W.sessions = W.sessions.filter(x => x.pane !== pane); return ''; }
+    if (cmd === 'rename-window') { if (s) { s.win = last; W.events.push('name:' + s.role + ':' + last); } return ''; }
     if (cmd === 'set-buffer') { W.buf = last; return ''; }
     if (cmd === 'paste-buffer') { if (s && !s.mode) s.box = W.buf; return ''; }
     return '';
@@ -144,7 +147,7 @@ function makeWorld(o = {}) {
       W.handoff = p; W.events.push('handoff'); W.say(s.sid, `REFRESH-HANDOFF-DONE-${m[1]} ${p}`); if (s.afterHandoff) s.afterHandoff(s, W); return;
     }
     if ((m = /REFRESH-LOADED-([0-9A-F]+)/.exec(text))) { W.events.push('loaded'); if (W.onLoaded) W.onLoaded(s, W); return W.say(s.sid, `REFRESH-LOADED-${m[1]}`); }
-    if ((m = /VERIFY-DONE-([0-9A-F]+(?:-2)?)/.exec(text))) { W.events.push('verify'); return W.say(s.sid, `1. a\n2. ${s.wrong ? 'WRONG' : 'b'}\n3. c\n4. d\nVERIFY-DONE-${m[1]}`); }
+    if ((m = /VERIFY-DONE-([0-9A-F]+(?:-2)?)/.exec(text))) { W.events.push('verify'); return W.say(s.sid, `1. a\n2. ${s.wrong ? 'WRONG ' + (s.wrong === true ? '' : s.wrong) : 'b'}\n3. c\n4. d\nVERIFY-DONE-${m[1]}`); }
     if (/^Verified\./.test(text)) {                     // the go-ahead: its first real turn
       W.events.push('go'); const how = s.first || 'ok';
       if (how === 'ok') { s.health = 'working'; later(90e3, () => { W.say(s.sid, 'Carrying on: report 13 is next.'); s.health = 'idle'; }); }             // a normal first turn: 90 s
@@ -179,7 +182,7 @@ function makeWorld(o = {}) {
     if (W.spawnFails) return null;
     const id = '%' + (paneSeq++), sid = (/--session-id (\S+)/.exec(cmd) || [])[1], name = (/ -n '([^']+)'/.exec(cmd) || [])[1], model = (/--model (\S+)/.exec(cmd) || [])[1];
     if (W.neverAppears) { (W.ghost || (W.ghost = [])).push(id); return { id }; }
-    const ns = { sid, name, kind: 'claude', pane: id, pid: 900000 + paneSeq, cwd: sp.cwd, health: 'idle', status: 'idle', role: 'new', startCmd: cmd,
+    const ns = { sid, name, win: sp.title, kind: 'claude', pane: id, pid: 900000 + paneSeq, cwd: sp.cwd, health: 'idle', status: 'idle', role: 'new', startCmd: cmd,
       model: model ? (/^claude-/.test(model) ? model : 'claude-' + model + '-x') : 'claude-cli-default', ctx: 20e3, ctxMax: 1e6, todayTok: 0, lastUseAt: NOW, startedAt: NOW, box: '', mode: false, ...W.fresh };
     const appear = () => { W.sessions.push(ns); fs.writeFileSync(W.tfile(sid), ''); line(sid, { type: 'system', subtype: 'bridge_status', content: '/remote-control is active' }); };
     if (W.appearMs) later(W.appearMs, appear); else appear();

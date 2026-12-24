@@ -97,6 +97,14 @@ test('C11 an old session held open for its jobs is closed by its own pane, not a
 });
 
 // ---------------- B: no refresh without a fresh, verified handoff ----------------
+test('B0 a question with a fixed answer from the settings is asked first, word for word, and graded', async () => {
+  const q = { q: 'What must stay on, always?', expect: 'The remote control.' };
+  writeLocal({ always: { ask: [q, { q: 'no answer given' }] } });
+  const W = mk(), s = over(W.add('Fixed')); await W.tick(); const ask = (W.sent.find(x => x.role === 'new' && /VERIFY-DONE/.test(x.text)) || {}).text || '';
+  ck('B0 asked first, word for word', ask.includes('\n1. What must stay on, always?\n2. Question 1?')); ck('B0 five at most, none without an answer', ask.includes('5. Question 4?') && !ask.includes('6. ') && !ask.includes('no answer given'));
+  ck('B0 the refresh went through with five answers', !W.old('Fixed') && !!W.neu('Fixed') && (W.T.cfg().last.Fixed || {}).checked === 5);
+  writeLocal();
+});
 test('B1 the old session worked again after its handoff: no swap', async () => {
   const W = mk(), s = over(W.add('Stale')); s.afterHandoff = () => later(8e3, () => W.say(s.sid, 'Also answered a relayed question and changed state.'));
   await W.tick();
@@ -112,6 +120,15 @@ test('B3 wrong answers twice: no swap, old kept', async () => {
   const W = mk({ fresh: { wrong: true } }), s = over(W.add('Dunce')); await W.tick();
   ck('B3 old kept', !!W.old('Dunce') && !got(W, s, /^\/exit/)); ck('B3 new closed, never told to continue', !W.neu('Dunce') && !W.events.includes('go'));
   ck('B3 asked twice', W.events.filter(e => e === 'verify').length === 2);
+});
+test('B3a the key calls a right answer wrong: judged by the text itself it counts, no second round', async () => {
+  const W = mk({ fresh: { wrong: 'BY-THE-TEXT' } }), s = over(W.add('Strict')); await W.tick();
+  ck('B3a the refresh goes through', !W.old('Strict') && !!W.neu('Strict')); ck('B3a asked once', W.events.filter(e => e === 'verify').length === 1);
+  ck('B3a the log says so', W.log('Strict').some(l => /CHECK/.test(l) && /right by the text itself/.test(l)));
+});
+test('B3b a quote that stands nowhere in the text proves nothing', async () => {
+  const W = mk({ fresh: { wrong: 'MADE-UP' } }), s = over(W.add('Bluff')); await W.tick();
+  ck('B3b old kept, asked twice', !!W.old('Bluff') && !W.neu('Bluff') && W.events.filter(e => e === 'verify').length === 2);
 });
 test('B4 a handoff that was not saved again for this request is refused', async () => {
   const W = mk(), s = over(W.add('Lazy')); s.keepsOldFile = true;

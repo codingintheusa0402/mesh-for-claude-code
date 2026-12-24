@@ -548,7 +548,7 @@ function fill(sid) {
   if (snap.sessions.some(x => x.sid === sid)) for (const k of Object.keys(kept)) if (k !== sid && heirOf(k, kept[k][0].name) === sid) { const l = kept[k]; delete kept[k]; for (const u of l) keep(sid, u); }
   const inp = boxesOf(document).filter(f => f._sid === sid).pop(); if (!inp || inp.value || (inp._atts || []).length) return;
   if (inp._kept) { unkeep(sid, inp._kept); inp._kept = null; }      // you emptied the box
-  const u = (kept[sid] || [])[0]; if (!u) return;
+  const u = (kept[sid] || []).find(x => !boxesOf(document).some(f => f !== inp && f._kept === x)); if (!u) return;      // the pane under an open sheet may show them already
   inp._kept = u; inp.value = u.typed; inp._atts = u.atts.slice(); if (u.atts.length) drawAtts(inp); inp._again = u.again;
 }
 // before boxes are drawn anew or closed: what stands in them is kept (an emptied box means those words are not wanted any more)

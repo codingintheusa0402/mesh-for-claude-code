@@ -63,6 +63,17 @@ test('B2', async () => {
   const [V, v] = prot('Reh2'); v.box = 'half a sentence'; await V.R.rehearse(v.sid);
   ck('B2 a rehearsal leaves the old one as it was, with the unsent text in its box', all(V, 'Reh2').join() === 'old' && v.box === 'half a sentence' && !V.alerts.length, [all(V, 'Reh2'), v.box, titles(V)]);
 });
+test('W1', async () => {
+  const [W, s] = prot('Named'); s.win = 'named-window'; await W.tick(); const ev = W.events, n = W.neu('Named');
+  ck('W1 the new window has its own name until the go-ahead, then the old one\'s', W.spawned[0].title === '(new) named-window' && ev.indexOf('name:new:named-window') > ev.indexOf('verify') && ev.indexOf('name:new:named-window') < ev.indexOf('go') && n && n.win === 'named-window' && !Object.keys(W.T.cfg().win || {}).length, [W.spawned[0].title, ev, n && n.win]);
+  writeLocal({ proveFor: 'protected' }); const V = mk(), o = V.add('Plain'); o.ctx = 400e3; await V.tick(); writeLocal(); ck('W1 an ordinary session: the name from the start, no renaming', V.spawned[0].title === 'Plain' && !V.events.some(e => /^name:/.test(e)), V.events);
+});
+test('W2', async () => {
+  const [W, s] = prot('Last'); W.onEvent = e => { if (e === 'loaded') W.sessions = W.sessions.filter(x => x !== s); }; await W.R.rehearse(s.sid);
+  const a = W.neu('Last').win; await W.tick(2); ck('W2 the old one ended during the exam: the only one left gets the name', a === '(new) Last' && W.neu('Last').win === 'Last' && !Object.keys(W.T.cfg().win).length, [a, W.neu('Last').win]);
+  const [V] = prot('Bad', { fresh: { wrong: true } }); await V.tick(); ck('W2 a failed exam: the old one keeps its name', V.old('Bad') && !V.neu('Bad') && !V.old('Bad').win && !V.events.some(e => /^name:old/.test(e)), V.events);
+  V.sessions = V.sessions.filter(x => x.role !== 'new'); await V.tick(70); ck('W2 the closed one is forgotten after an hour', !Object.keys(V.T.cfg().win || {}).some(k => !V.sessions.some(x => x.sid === k) && Date.now() - V.T.cfg().win[k].at > 36e5), V.T.cfg().win);
+});
 test('B3', async () => {
   const [W, s] = prot('Script', { fresh: { wrong: true } }); let n = null;
   W.onEvent = e => { if (e === 'verify' && !n) { n = W.neu('Script'); later(3e3, () => { work(n, true); tool(W, n.sid); }); later(40 * 60e3, () => work(n, false)); } };
