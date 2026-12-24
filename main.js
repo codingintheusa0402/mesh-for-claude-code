@@ -442,28 +442,45 @@ function tmuxKeys(pane, ...args) {
   try { execFileSync(TMUX, ['send-keys', '-t', pane, ...args], { timeout: 5000, env: TMUX_ENV }); return { ok: true, out: 'tmux' }; }
   catch (e) { return { ok: false, err: String(e.message || e) }; }
 }
+const paneAlive = pane => { try { return execFileSync(TMUX, ['display', '-p', '-t', pane, '#{pane_id}'], { timeout: 5000, env: TMUX_ENV }).toString().trim() === pane; } catch { return false; } };
+// tmux copy mode (someone scrolled the pane in an attached terminal): typed keys are copy-mode commands there, so a
+// message arrived cut or not at all, and Enter went to tmux (2026-12-24; pane_inject.py leaves it the same way)
+function leaveCopyMode(pane) {
+  try {
+    if (execFileSync(TMUX, ['display', '-p', '-t', pane, '#{pane_in_mode}'], { timeout: 5000, env: TMUX_ENV }).toString().trim() !== '1') return false;
+    execFileSync(TMUX, ['send-keys', '-t', pane, '-X', 'cancel'], { timeout: 5000, env: TMUX_ENV }); return true;
+  } catch { return false; }
+}
 // External session by tty: tmux pane if it has one, else the Terminal.app tab (osascript 'notfound' when neither).
-function extSend(tty, text) {
+async function extSend(tty, text) {
   const clean = String(text).replace(/\r?\n/g, ' ');
   const pane = tmuxPaneForTty(tty);
   if (!pane) return osa(terminalTabScript(tty, [`do script ${asStr(clean)} in t`]));
+  if (leaveCopyMode(pane)) await new Promise(r => setTimeout(r, 300));
   // a long or multi-line message goes in as ONE bracketed paste (2026-11-16): typed as keys, Claude Code dropped the
-  // first ~1,100 characters of a 1,500-character relay, and line breaks were flattened
-  if (String(text).length > 300 || /\n/.test(text)) return pasteThenEnter(pane, text);
-  const r = tmuxKeys(pane, '-l', clean);
-  return r.ok ? submitWhenSettled(pane) : r;
+  // first ~1,100 characters of a 1,500-character relay, and line breaks were flattened. A tab or another control
+  // character too: typed, a tab is a key (completion) and never reaches the text; and a leading '!' or '#', which typed
+  // into an empty box switch Claude Code's mode ('!' runs the rest as a shell command) (2026-12-24)
+  if (String(text).length > 300 || /[\x00-\x1f\x7f]/.test(text) || /^[!#]/.test(text)) return pasteThenEnter(pane, text);
+  // '--': a message that starts with '-' ("- item", "-t ...") was read by tmux as its own options and never sent
+  const r = tmuxKeys(pane, '-l', '--', clean);
+  return r.ok ? submitWhenSettled(pane, text) : r;
 }
 // Enter only once the text sits in the box and has stopped changing (a long paste with pictures takes Claude Code a while:
 // an Enter sent 0.6 s after one was lost and the message stayed in the box, so every Retry failed with "already has unsent
 // text", 2026-11-30). Then the box must empty; if it doesn't, Enter again (at most twice more).
-async function submitWhenSettled(pane) {
+// A pane that closed on the way is not "sent" (2026-12-24: the box of a dead pane read as empty, so it said ok), except
+// after /exit or /quit, which close it on purpose.
+async function submitWhenSettled(pane, text) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
+  const gone = () => /^\/(exit|quit)\s*$/.test(String(text || '')) ? { ok: true, out: 'tmux' } : { ok: false, err: 'its pane closed while sending: not delivered' };
   let last = null, same = 0;
   for (let i = 0; i < 40 && same < 2; i++) { await wait(150); const d = claudeDraft(pane); if (!d && i >= 5) break;   // no box text after ~1 s: a plain shell, or already gone
     if (d && d === last) same++; else same = 0; last = d; }
   for (let k = 0; k < 3; k++) {
-    tmuxKeys(pane, 'Enter');
-    for (let i = 0; i < 10; i++) { await wait(200); if (!claudeDraft(pane)) return { ok: true, out: 'tmux' }; }
+    leaveCopyMode(pane);
+    if (!tmuxKeys(pane, 'Enter').ok) return gone();
+    for (let i = 0; i < 10; i++) { await wait(200); if (!claudeDraft(pane)) return paneAlive(pane) ? { ok: true, out: 'tmux' } : gone(); }
   }
   return { ok: false, err: 'pasted, but the session did not take it (it is still in its input box)' };
 }
@@ -474,7 +491,7 @@ function pasteThenEnter(pane, text) {
     execFileSync(TMUX, ['load-buffer', '-b', buf, f], { timeout: 5000, env: TMUX_ENV });
     execFileSync(TMUX, ['paste-buffer', '-p', '-d', '-b', buf, '-t', pane], { timeout: 5000, env: TMUX_ENV });
   } catch (e) { return { ok: false, err: String(e.message || e) }; } finally { try { fs.unlinkSync(f); } catch { } }
-  return submitWhenSettled(pane);                                    // after the paste has landed, or it's part of it
+  return submitWhenSettled(pane, text);                              // after the paste has landed, or it's part of it
 }
 function extInterrupt(tty) {
   const pane = tmuxPaneForTty(tty);
@@ -496,7 +513,12 @@ function terminalTabScript(tty, body) {
 const hermesByTty = tty => tty && ((lastSnap && lastSnap.sessions) || []).find(s => s.kind === 'hermes' && s.tty === tty && s.hermesPane);
 const watchedTty = tty => tty && ((lastSnap && lastSnap.sessions) || []).some(s => s.watchOnly && s.tty === tty);
 ipcMain.handle('ext:send', async (_e, tty, text) => { if (watchedTty(tty)) return { ok: false, err: 'view only' }; const h = hermesByTty(tty); if (h) return hermesSend(h.hermesPane, text);
-  const pane = tmuxPaneForTty(tty); if (pane && !paneChoice(pane) && !(await clearDraftForYou(pane))) return { ok: false, err: "couldn't clear the text left in its input box" };
+  // a Claude session in a tmux pane: the same path as a send from the phone (2026-12-24: with a pick-one list on screen the
+  // room typed the message into the list and its Enter picked the highlighted option, "Yes"), one sender at a time
+  const s = ((lastSnap && lastSnap.sessions) || []).find(x => x.tty === tty && x.pane && !x.owner && !x.onPeer && x.kind !== 'bg' && x.kind !== 'hermes');
+  if (s) return sendToSession(s.sid, text, { human: true });
+  const pane = tmuxPaneForTty(tty); if (pane && paneChoice(pane)) return { ok: false, err: 'it is waiting for you to pick an option (shown in its room)' };
+  if (pane && !(await clearDraftForYou(pane))) return { ok: false, err: "couldn't clear the text left in its input box" };
   return extSend(tty, text); });
 ipcMain.handle('ext:interrupt', async (_e, tty) => { if (watchedTty(tty)) return { ok: false, err: 'view only' }; const h = hermesByTty(tty); return h ? interruptSession(h.sid) : extInterrupt(tty); });
 ipcMain.handle('ext:focus', async (_e, tty) => extFocus(tty));
@@ -627,23 +649,78 @@ function clearPasteJunk(pane) {
   console.log('cleared paste leftovers in ' + pane);
   return !claudeDraft(pane);
 }
+// One sender per input box at a time, across processes (2026-12-24, measured on a test socket: two senders that both found
+// the box empty each pasted, and the session got ONE prompt made of both). The lock folder is shared with pane_inject.py,
+// so Mesh and the scripts' wake lines take turns. A lock whose owner died, or older than 90 s, is broken.
+const PANE_LOCKS = process.env.MESH_PANE_LOCK_DIR || path.join(os.homedir(), '.config', 'mesh', 'pane-locks');
+const pidAlive = pid => { if (!(pid > 0)) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const sendKey = s => s.pane && !s.owner ? String(process.env.PANE_INJECT_TMUX_L || 'default').replace(/[^\w.-]/g, '_') + '_' + String(s.pane).replace(/^%/, '')
+  : s.owner ? `mesh-${process.pid}-${s.owner}` : 'tty-' + String(s.tty || s.sid).replace(/[^\w.-]/g, '_');
+async function paneLock(key, waitMs = 10000) {
+  const p = path.join(PANE_LOCKS, key + '.lock'), t0 = Date.now();
+  try { fs.mkdirSync(PANE_LOCKS, { recursive: true }); } catch { return true; }       // no lock folder: send as before
+  for (;;) {
+    try { fs.mkdirSync(p); fs.writeFileSync(path.join(p, 'owner'), `${process.pid} ${(Date.now() / 1000).toFixed(3)} mesh\n`); return p; }
+    catch (e) {
+      if (e.code !== 'EEXIST') return true;
+      let stale = false;
+      try { const [pid, at] = fs.readFileSync(path.join(p, 'owner'), 'utf8').trim().split(/\s+/); stale = !pidAlive(+pid) || Date.now() / 1000 - +at > 90; }
+      catch { try { stale = Date.now() - fs.statSync(p).mtimeMs > 5000; } catch { } }
+      if (stale) { const junk = `${p}.stale-${process.pid}-${Date.now()}`; try { fs.renameSync(p, junk); fs.rmSync(junk, { recursive: true, force: true }); } catch { } continue; }
+    }
+    if (Date.now() - t0 >= waitMs) return null;
+    await new Promise(r => setTimeout(r, 100));
+  }
+}
+const paneUnlock = p => { if (typeof p === 'string') try { fs.rmSync(p, { recursive: true, force: true }); } catch { } };
+// The same text to the same session while it is still on its way is sent once; every caller gets that send's answer
+// (a double tap on the phone, a Retry while the first try still ran). opts.id: a caller's own message id, remembered
+// for an hour, so a retry after a timeout can't send it twice.
+const sendsInFlight = new Map(), sentIds = new Map();
 // opts.human: typed by you (the room on the other Mac, the phone: /api/send). Every other caller is automation, so the
 // prompt is logged as automatic and the room shows it as a notice, not as your message (auto-prompts.js).
 async function sendToSession(sid, text, opts = {}) {
   const s = liveSession(sid); if (!s) return { ok: false, err: 'session is not running' };
+  const idKey = opts.id ? sid + '\0' + String(opts.id).slice(0, 200) : null, k = sid + '\0' + text;
+  if (idKey && sentIds.has(idKey)) return sentIds.get(idKey).p;
+  if (sendsInFlight.has(k)) return sendsInFlight.get(k);
   if (!opts.human) require('./auto-prompts').log(text, opts.by || 'Mesh');
+  const p = sendOnce(s, text, opts).catch(e => ({ ok: false, err: String((e && e.message) || e) }));
+  sendsInFlight.set(k, p); p.then(() => sendsInFlight.delete(k));
+  if (idKey) { sentIds.set(idKey, { p, at: Date.now() }); for (const [i, v] of sentIds) if (Date.now() - v.at > 3600e3 || sentIds.size > 500) sentIds.delete(i); else break; }
+  return p;
+}
+async function sendOnce(s, text, opts) {
   if (s.watchOnly) return { ok: false, err: 'a watched script — view only' };
   if (s.kind === 'hermes' && s.hermesPane) return hermesSend(s.hermesPane, text);
-  // a Claude session in tmux: never mix into a half-typed message of yours (waits up to 2 minutes for the box to be empty)
-  if (s.pane && !s.owner) { const ag = paneAgent(s.pane); if (ag) return { ok: false, err: `its input box is on sub-agent @${ag}: switch it back to the main conversation first` }; }
-  if (s.pane && !s.owner && paneChoice(s.pane)) return { ok: false, err: 'it is waiting for you to pick an option (shown in its room)' };
-  if (s.pane && !s.owner) clearPasteJunk(s.pane);
-  if (s.pane && !s.owner && opts.human && !(await clearDraftForYou(s.pane))) return { ok: false, err: "couldn't clear the text left in its input box" };
-  if (s.pane && !s.owner) for (let i = 0; claudeDraft(s.pane); i++) { if (i >= (opts.now ? 0 : 119)) return { ok: false, err: opts.now ? 'its input box already has unsent text (open its terminal view and clear it)' : 'unsent text in its input box: not mixing into it' }; await new Promise(r => setTimeout(r, 1000)); }
-  if (s.owner) return ctlSend(s.owner, text, true);
-  if (s.tty && s.kind !== 'bg') return extSend(s.tty, text);
-  return { ok: false, err: 'background session — view only' };
+  const tm = !!(s.pane && !s.owner), t0 = Date.now(), patience = opts.now ? 0 : 119000;
+  const busyErr = () => ({ ok: false, err: opts.now ? 'its input box already has unsent text (open its terminal view and clear it)' : 'unsent text in its input box: not mixing into it' });
+  for (;;) {
+    // a Claude session in tmux: read-only checks first; nothing is typed or cleared before the lock is held
+    if (tm) { const ag = paneAgent(s.pane); if (ag) return { ok: false, err: `its input box is on sub-agent @${ag}: switch it back to the main conversation first` }; }
+    if (tm && paneChoice(s.pane)) return { ok: false, err: 'it is waiting for you to pick an option (shown in its room)' };
+    // never mix into a half-typed message of yours (automation waits up to 2 minutes for the box to be empty)
+    if (tm && !opts.human) for (let d; (d = claudeDraft(s.pane)) && !PASTE_JUNK.test(d);) { if (Date.now() - t0 >= patience) return busyErr(); await new Promise(r => setTimeout(r, 1000)); }
+    const lk = await paneLock(sendKey(s));
+    if (!lk) return { ok: false, err: 'another message is being typed into this session right now: not mixing into it' };
+    try {
+      // the session ended since the snapshot: its tty may already belong to a new pane (another session)
+      if (s.pid && !pidAlive(s.pid)) return { ok: false, err: 'session is not running (it ended a moment ago)' };
+      if (tm) {
+        if (paneChoice(s.pane)) return { ok: false, err: 'it is waiting for you to pick an option (shown in its room)' };
+        clearPasteJunk(s.pane);
+        if (opts.human && !(await clearDraftForYou(s.pane))) return { ok: false, err: "couldn't clear the text left in its input box" };
+        if (claudeDraft(s.pane)) { if (Date.now() - t0 >= patience) return busyErr(); await new Promise(r => setTimeout(r, 500)); continue; }   // typed meanwhile: wait again (unlocks)
+      }
+      if (s.owner) { const r = ctlSend(s.owner, text, true); await new Promise(r2 => setTimeout(r2, 150)); return r; }   // its Enter follows 60 ms later
+      if (s.tty && s.kind !== 'bg') return await extSend(s.tty, text);
+      return { ok: false, err: 'background session — view only' };
+    } finally { paneUnlock(lk); }
+  }
 }
+// the live session with this name that started last (during a refresh the old and the new generation share the name for a
+// while, and the list is oldest first: a report once went to the generation being retired)
+const newestOf = (list, pred) => (list || []).filter(pred).sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0)).pop();
 async function interruptSession(sid) {
   const s = liveSession(sid); if (!s) return { ok: false };
   if (s.watchOnly) return { ok: false, err: 'a watched script — view only' };
@@ -1342,7 +1419,7 @@ ipcMain.handle('peer:upload', async (_e, paths) => {
   }
   return err ? { err } : { paths: out };
 });
-ipcMain.handle('peer:send', (_e, sid, text) => isView(sid) ? (viewPeers ? viewPeers.send(sid, text) : { ok: false, err: 'not ready' }) : peerLink ? peerLink.forward('POST', '/api/send', { sid, text, now: true }, undefined, 30000).catch(e => ({ ok: false, err: String(e.message || e) })) : { ok: false, err: 'no peer' });
+ipcMain.handle('peer:send', (_e, sid, text) => isView(sid) ? (viewPeers ? viewPeers.send(sid, text) : { ok: false, err: 'not ready' }) : peerLink ? peerLink.forward('POST', '/api/send', { sid, text, now: true }, undefined, 150000).catch(e => ({ ok: false, err: String(e.message || e) })) : { ok: false, err: 'no peer' });
 ipcMain.handle('peer:interrupt', (_e, sid) => isView(sid) ? (viewPeers ? viewPeers.interrupt(sid) : { ok: false, err: 'not ready' }) : peerLink ? peerLink.forward('POST', '/api/interrupt', { sid }).catch(e => ({ ok: false, err: String(e.message || e) })) : { ok: false, err: 'no peer' });
 // stop a running session (one outside the app — in-app terminals are closed by the renderer)
 ipcMain.handle('session:stop', async (_e, pid) => {
@@ -1474,6 +1551,7 @@ function initPhone() {
     // a session moved here from the other Mac: open it in a fresh in-app terminal (not a select of its mirror)
     handoffStart: b => { if (!win) return { ok: false, err: APP_NAME + ' window is not open' }; win.webContents.send('handoff:start', { sid: String(b.sid || ''), cwd: handoff.fromTilde(String(b.cwd || '~')), name: String(b.name || '') }); return { ok: true }; },
     rename: async (sid, name) => {
+      name = String(name || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim();   // one line: a line break would type the rest as a prompt
       const s = liveSession(sid);
       if (s && s.kind === 'hermes') { const r = await sendToSession(sid, '/title ' + name); return r && r.ok !== false ? { ok: true } : { ok: false, err: 'Hermes session did not take the name' }; }
       if (s && (s.owner || (s.tty && s.kind !== 'bg'))) { const r = await sendToSession(sid, '/rename ' + name); if (r && r.ok !== false && r.out !== 'notfound') return { ok: true }; }
@@ -1834,7 +1912,7 @@ function initRefresh() {
     tmux: args => { try { return execFileSync(TMUX, args, { timeout: 8000, env: TMUX_ENV }).toString(); } catch { return null; } },
     findTranscript: sid => core.findTranscript(sid), sql: require('./hermes-sessions').sql, quietFor: () => updater.quietFor(), quietWhy: () => updater.quietWhy(), alert: alertOwner,
     claudeBin: () => core.resolveClaude(),
-    report: text => { const to = (require('./mesh-name').refreshReportTo || APP_NAME); const g = ((lastSnap && lastSnap.sessions) || []).find(x => aliases.same(x.name, to) && !x.onPeer); if (g) sendToSession(g.sid, text); },   // results the owner asked to hear about go to the session named like the app (or refreshReportTo)
+    report: text => { const to = (require('./mesh-name').refreshReportTo || APP_NAME); const g = newestOf((lastSnap && lastSnap.sessions) || [], x => aliases.same(x.name, to) && !x.onPeer); if (!g) return console.warn('[report] no live session named ' + to + ': report not delivered'); sendToSession(g.sid, text).then(r => { if (r && r.ok === false) console.warn('[report] not delivered to ' + to + ': ' + r.err); }); },   // results the owner asked to hear about go to the session named like the app (or refreshReportTo)
     modelFor: name => fallback && fallback.modelFor(name),
     remap: (from, to) => {                                     // colour and group follow the session; the window moves its orbit (prevSid)
       if (fallback) fallback.remap(from, to);

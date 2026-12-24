@@ -2,6 +2,13 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-24 — Messages reach a session exactly once, in the right session, unchanged
+- Sending from the desktop room, the phone and automation now goes through the same checks under one lock per pane: a message is refused while a permission or pick-one question is open (before, its Enter could answer the question), two senders at the same moment no longer merge into one prompt, and a second tap or retry while the first send still runs gets the first send's answer.
+- Text that starts with `-`, `!` or `#`, or that contains a tab, arrives as text. Copy mode is left before typing. A pane that dies, or that belongs to another session by now, is reported as failed instead of sent.
+- A send to a session on the other machine waits up to 150 seconds for its answer, so a slow delivery is no longer shown as failed and sent twice.
+- A report by session name goes to the newest generation; a missing target or a failed send is logged. A new name with a line break is used as one line.
+- QA: `node qa/sc/qa-send-paths.js`, `node qa/sc/qa-phone-send.js` (a fake Claude input box on a private tmux socket).
+
 ## 2026-12-24 — The model fallback never leaves a session at "Switch model?"
 - When a conversation is cached, Claude Code answers a typed `/model <id>` with the question "Switch model?" and waits for a person; the input box is gone and the session stands still. Mesh now answers the question of its own `/model`, for the outage fallback and the limit fallback, there and back: one Enter per check, three at most, and no second `/model` into a session before the last one is through. What it typed is written down before the first key, so a question that comes late, or while the app restarts, is answered too, and the default model for new sessions is put back in that case as well.
 - Only exactly this question is answered, word for word, with "Yes" marked and the model family Mesh typed. Any other dialog, the same options under another text, "No" marked, or a `/model` you typed yourself gets no key.

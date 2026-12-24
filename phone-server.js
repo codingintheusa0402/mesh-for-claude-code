@@ -212,11 +212,13 @@ function createPhoneServer(ctx) {
       return json(res, 200, { ok: false, err: 'view-only machine: only send and stop' });
     }
     if (['/api/send', '/api/interrupt', '/api/rename'].includes(p) && remote(b.sid))
-      return json(res, 200, await peer.forward('POST', p, b).catch(e => ({ ok: false, err: `${peer.label()}: ${e.message}` })));
+      // a send waits on the other Mac until the text is in (a draft cleared, another sender's turn): with the old 6 s limit the
+      // phone said "failed" while the message still arrived, and a second tap sent it twice (2026-12-24)
+      return json(res, 200, await peer.forward('POST', p, b, undefined, p === '/api/send' ? 150000 : undefined).catch(e => ({ ok: false, err: `${peer.label()}: ${e.message}` })));
     if (p.startsWith('/api/term/') && peer && peer.ownsTerm(termId(p)))
       return json(res, 200, await (b.resize ? peer.termResize(termId(p), b.resize.cols, b.resize.rows) : peer.termWrite(termId(p), String(b.data || ''))).catch(() => ({ ok: false })));
     if (p === '/api/choose') { if (remote(b.sid)) return json(res, 200, await peer.forward('POST', '/api/choose', b).catch(e => ({ ok: false, err: e.message }))); return json(res, 200, ctx.choose ? await ctx.choose(String(b.sid || ''), +b.i, b.label) : { ok: false }); }
-    if (p === '/api/send') return json(res, 200, await ctx.sendToSession(b.sid, String(b.text || ''), { now: !!b.now, human: true }));
+    if (p === '/api/send') return json(res, 200, await ctx.sendToSession(b.sid, String(b.text || ''), { now: !!b.now, human: true, id: b.id ? String(b.id) : undefined }));
     if (p === '/api/interrupt') return json(res, 200, await ctx.interruptSession(b.sid));
     if (p === '/api/resume') {
       if (b.engine) {                                                    // only Mesh's own switch, the credits fallback, or Kevin's own request; always logged
@@ -246,7 +248,7 @@ function createPhoneServer(ctx) {
     if (p === '/api/codemap' && ctx.codemap) return json(res, 200, await ctx.codemap.op(String(b.sid || ''), String(b.op || '')));
     if (p === '/api/orchestrator' && ctx.orchestrator) return json(res, 200, ctx.orchestrator.set(String(b.cwd || ''), String(b.orchestrator || '')));
     if (p === '/api/hermes/new' && ctx.hermesNew) return json(res, 200, await ctx.hermesNew({ cwd: String(b.cwd || '~'), name: String(b.name || '').slice(0, 80), resumeSid: b.resumeSid ? String(b.resumeSid) : undefined }));   // a Hermes session in a tmux pane here
-    if (p === '/api/rename') return json(res, 200, await ctx.rename(b.sid, String(b.name || '').slice(0, 120)));
+    if (p === '/api/rename') return json(res, 200, await ctx.rename(b.sid, String(b.name || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 120)));   // one line: a line break typed the rest as a prompt
     if (p === '/api/convert') return json(res, 200, await ctx.convert(b.sid, b.task || ''));
     if (p.startsWith('/api/term/')) {                                    // keystrokes from the phone's terminal
       const pt = ctx.ptys.get(termId(p)); if (!pt) return json(res, 404, {});
