@@ -16,6 +16,7 @@
 // sent while a dialog is on screen ("needs Kevin"); only `/model <id>` is ever typed. Effort is never touched. ctx.getLimits()
 // returns core.usage() ({ limits, at }); stale data (> 15 min) means do nothing. No timer of its own: it runs in tick().
 // QA hooks: MESH_FALLBACK_PROBE (a command: exit 0 = Opus works), MESH_FALLBACK_STATUS (a JSON file in place of the status page).
+const ALIAS = require('./session-alias');   // a session set here under an older name is still found
 const fs = require('fs'), path = require('path'), os = require('os'), https = require('https'), { execFile } = require('child_process');
 
 const OUTAGE = /\b5\d\d\b|overloaded|internal server error|temporarily unavailable|service unavailable|capacity|upstream/i;
@@ -89,7 +90,7 @@ module.exports = function createFallback(ctx) {
     const all = u.limits.find(l => l.kind === 'weekly_all');
     for (const [name, c] of Object.entries(map)) {
       if (!c || !c.from || !c.to) continue;
-      const s = ((snap.sessions) || []).find(x => x.name === name && eligible(x)); if (!s || st.active[s.sid]) continue;
+      const s = ((snap.sessions) || []).find(x => ALIAS.same(x.name, name) && eligible(x)); if (!s || st.active[s.sid]) continue;
       const scoped = u.limits.find(l => l.kind === 'weekly_scoped' && String(l.label || '').toLowerCase().includes(fam(c.from)));
       if (!scoped) continue;
       const e = st.limit[name];
@@ -179,9 +180,9 @@ module.exports = function createFallback(ctx) {
 
   return {
     tick,
-    decorate(snap) { for (const s of (snap && snap.sessions) || []) { if (st.active[s.sid]) s.fallback = st.active[s.sid]; else if (st.limit[s.name] && !s.onPeer) s.fallback = { from: st.limit[s.name].from, to: st.limit[s.name].to, at: st.limit[s.name].at, reason: 'limit' }; } },
+    decorate(snap) { for (const s of (snap && snap.sessions) || []) { if (st.active[s.sid]) s.fallback = st.active[s.sid]; else { const l = !s.onPeer && ALIAS.pick(st.limit, s.name); if (l) s.fallback = { from: l.from, to: l.to, at: l.at, reason: 'limit' }; } } },
     remap(from, to) { if (st.active[from]) { st.active[to] = st.active[from]; delete st.active[from]; save(); } },
-    modelFor(name) { if (st.limit[name]) return st.limit[name].to; return Object.values(st.active).some(a => a.name === name) ? conf.to : null; },   // a refresh during a fallback starts on Sonnet
+    modelFor(name) { const l = ALIAS.pick(st.limit, name); if (l) return l.to; return Object.values(st.active).some(a => ALIAS.same(a.name, name)) ? conf.to : null; },   // a refresh during a fallback starts on Sonnet
     state: () => JSON.parse(JSON.stringify(st)),
   };
 };

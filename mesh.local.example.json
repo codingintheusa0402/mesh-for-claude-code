@@ -18,6 +18,7 @@
     }
   ],
   "windowNames": { "main:my-monitor": "My Monitor" },
+  "aliases": { "New Name": ["Old Name"] },
   "usageFlagsFile": "~/path/to/model_flags.json",
   "chatThemeName": "Chat",
   "sunSession": ""

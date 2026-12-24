@@ -1,0 +1,2 @@
+node qa/qa-session-alias.js # session aliases: both names of a renamed session hit the same settings, handoff folder, lineage, limit fallback, picture and the one session (delivered once); a third session is untouched; with no alias every answer equals the old code
+node local/qa/qa-rename-alias-rules.js # a renamed session keeps its rules code and RULES.md (no new registry entry or rules folder); session_target.py finds one pane or session id by either name and refuses when none or several answer

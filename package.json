@@ -64,6 +64,7 @@
       "switches.js",
       "pane-agents.js",
       "window-names.js",
+      "session-alias.js",
       "model-fallback.js",
       "mesh.local.json",
       "local/**",

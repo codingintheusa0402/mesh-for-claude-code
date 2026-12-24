@@ -66,6 +66,7 @@ const collector = new Collector();
 // Hermes Agent sessions (hermes-sessions.js): they live in tmux panes like Claude's and show up as full sessions
 const hermes = require('./hermes-sessions')({ userData: app.getPath('userData') });
 const windowNames = require('./window-names');   // fixed session name per tmux window (mesh.local.json windowNames)
+const aliases = require('./session-alias');       // one session, several names (mesh.local.json aliases)
 const paneAgents = require('./pane-agents')();   // script loops in tmux windows, view only (pane-agents.js)
 // an agent with "operator": true is commanded through a Hermes chat of the same name in its folder: while that chat runs,
 // it is the agent's one row (the view-only row hides)
@@ -672,6 +673,7 @@ ipcMain.handle('color:set', (_e, sid, key) => {
 // session groups (sidebar headers + Doctor-Strange portals on the mesh, renderer/portal.js):
 // { groups: { id: { name, collapsed } }, members: { baseSid: id } }; shared with the phone through the snapshot
 const GROUPS_FILE = path.join(app.getPath('userData'), 'groups.json');
+aliases.setFile(path.join(app.getPath('userData'), 'aliases.json'));   // optional: aliases added or dropped without a restart
 let sessionGroups = { groups: {}, members: {} };
 try { sessionGroups = { ...sessionGroups, ...JSON.parse(fs.readFileSync(GROUPS_FILE, 'utf8')) }; } catch { }
 const saveGroups = () => { try { fs.writeFileSync(GROUPS_FILE, JSON.stringify(sessionGroups)); } catch { } };
@@ -822,7 +824,7 @@ const liveChrome = require('./live-chrome').createLiveChrome({ home: HOME, cfg: 
 // the context cap the session refresh uses for a session (local/session-refresh.json), shown in the Live header
 function ctxCapOf(s) {
   let L = {}; try { L = JSON.parse(fs.readFileSync(path.join(__dirname, 'local', 'session-refresh.json'), 'utf8')); } catch { }
-  const c = ((L.ctxCapFor || {})[s.name]) || L.ctxCap || 300e3; return Math.round(Math.min(c, s.ctxMax ? 0.6 * s.ctxMax : c));
+  const c = aliases.pick(L.ctxCapFor || {}, s.name) || L.ctxCap || 300e3; return Math.round(Math.min(c, s.ctxMax ? 0.6 * s.ctxMax : c));
 }
 async function liveJob(sid, opts) {
   const s = ((lastSnap && lastSnap.sessions) || []).find(x => x.sid === sid && !x.onPeer); if (!s) return null;
@@ -1056,7 +1058,7 @@ async function cmHubLocal(opts = {}) {
   const folders = qa.length ? {} : projFolders.folders(local.map(s => ({ sid: refresher ? refresher.aliasOf(s.sid) : s.sid, cwd: s.cwd })));
   const FAM = { opus: '#7d7bff', sonnet: '#2ef0a8', haiku: '#ffb347' };
   const sessions = list.map(s => {
-    const a = refresher ? refresher.aliasOf(s.sid) : s.sid, pic = av[s.name];
+    const a = refresher ? refresher.aliasOf(s.sid) : s.sid, pic = aliases.pick(av, s.name);
     const project = qa.length ? s.project || null : s.onPeer ? (s.cwd ? String(s.cwd).replace(/^~(?=\/|$)/, HOME) : null) : (folders[a] || {}).path || null;
     const st = collector.stats && collector.stats.get(s.sid);
     return { sid: s.sid, name: s.name || s.sid.slice(0, 8), project, peer: !!s.onPeer, pid: s.pid || 0, lineage: s.lineage || null, health: s.health || '',
@@ -1721,16 +1723,16 @@ async function loop() {
       snap.agents = core.agents(); refreshAgents();
       snap.usage = core.usage(); refreshUsage();
       if (peerLink) { const pa = peerLink.avatars(); if (pa) avatars.merge(pa); }   // the other Mac's picks (last write wins per name)
-      snap.avatars = avatars.map();
+      snap.avatars = aliases.spread(avatars.map());
       snap.mem = hostMem; snap.build = BUILD; snap.usageSum = usageBoard.summary(); snap.machine = USAGE_MACHINE;
       snap.ptys = [...ptys].map(([id, p]) => ({ id, pid: p.proc.pid, title: p.title, kind: p.kind, cwd: p.cwd }));
       panes.refresh();
       const byTty = new Map(panes.list().map(p => [p.tty, p]));
       for (const s of snap.sessions) {
-        const p = !s.owner && s.tty && byTty.get(s.tty); if (!p) continue;
-        s.pane = p.id;
-        windowNames.apply(s, p);   // a mapped tmux window keeps its fixed name whatever title Claude gave the conversation
-        snap.ptys.push({ id: p.id, pid: p.pid, title: s.name, kind: 'tmux', cwd: s.cwd });
+        const p = !s.owner && s.tty && byTty.get(s.tty);
+        if (p) { s.pane = p.id; windowNames.apply(s, p); }   // a mapped tmux window keeps its fixed name whatever title Claude gave the conversation
+        aliases.apply(s);          // a session with several names is shown under one (session-alias.js); s.aka = the others
+        if (p) snap.ptys.push({ id: p.id, pid: p.pid, title: s.name, kind: 'tmux', cwd: s.cwd });
       }
       // panes we started that have no session yet (a new Claude still at its "trust this folder?" question has none):
       // without this the window dropped the new tab at the next update, and the session sat there unseen (2026-11-10)
@@ -1795,7 +1797,7 @@ function initRefresh() {
     tmux: args => { try { return execFileSync(TMUX, args, { timeout: 8000, env: TMUX_ENV }).toString(); } catch { return null; } },
     findTranscript: sid => core.findTranscript(sid), sql: require('./hermes-sessions').sql, quietFor: () => updater.quietFor(), quietWhy: () => updater.quietWhy(), alert: alertOwner,
     claudeBin: () => core.resolveClaude(),
-    report: text => { const to = (require('./mesh-name').refreshReportTo || APP_NAME); const g = ((lastSnap && lastSnap.sessions) || []).find(x => x.name === to && !x.onPeer); if (g) sendToSession(g.sid, text); },   // results the owner asked to hear about go to the session named like the app (or refreshReportTo)
+    report: text => { const to = (require('./mesh-name').refreshReportTo || APP_NAME); const g = ((lastSnap && lastSnap.sessions) || []).find(x => aliases.same(x.name, to) && !x.onPeer); if (g) sendToSession(g.sid, text); },   // results the owner asked to hear about go to the session named like the app (or refreshReportTo)
     modelFor: name => fallback && fallback.modelFor(name),
     remap: (from, to) => {                                     // colour and group follow the session; the window moves its orbit (prevSid)
       if (fallback) fallback.remap(from, to);
@@ -1826,8 +1828,8 @@ ipcMain.handle('sw:set', async (_e, id, on) => {
 ipcMain.handle('refresh:get', async (_e, onPeer) => onPeer ? (peerLink ? peerLink.forward('GET', '/api/refresh').catch(e => ({ err: e.message })) : null) : refresher.settings());
 ipcMain.handle('refresh:set', async (_e, p, onPeer) => onPeer ? peerLink.forward('POST', '/api/refresh', p, undefined, p && p.unpark ? 5 * 60e3 : undefined).catch(e => ({ err: e.message })) : p && p.unpark ? refresher.unpark(String(p.unpark)) : refresher.set(p || {}));
 // the token board's model picker: a session's model, from its next refresh (on the Mac it runs on)
-ipcMain.handle('usage:model', async (_e, name, model) => { const here = ((lastSnap && lastSnap.sessions) || []).some(s => s.name === name && !s.onPeer);
-  if (!here && peerLink && peerLink.online() && ((lastSnap && lastSnap.sessions) || []).some(s => s.name === name && s.onPeer)) return peerLink.forward('POST', '/api/refresh', { session: name, model }).catch(e => ({ err: e.message }));
+ipcMain.handle('usage:model', async (_e, name, model) => { const here = ((lastSnap && lastSnap.sessions) || []).some(s => aliases.same(s.name, name) && !s.onPeer);
+  if (!here && peerLink && peerLink.online() && ((lastSnap && lastSnap.sessions) || []).some(s => aliases.same(s.name, name) && s.onPeer)) return peerLink.forward('POST', '/api/refresh', { session: name, model }).catch(e => ({ err: e.message }));
   return refresher.set({ session: name, model }); });
 ipcMain.handle('refresh:now', async (_e, sid) => peerSess(sid) ? peerLink.forward('POST', '/api/refresh', { now: true, sid, owner: true }, undefined, 60 * 60e3).catch(e => ({ ok: false, err: e.message })) : refresher.now(sid, { owner: true }));   // a click in the window = the owner's order
 

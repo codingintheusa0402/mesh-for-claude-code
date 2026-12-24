@@ -2,6 +2,12 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-24 — A renamed session keeps everything (aliases)
+- Optional `aliases` in `mesh.local.json`: `{ "<name shown>": ["<older name>"] }`. Every name of an entry means the same session and it is shown under the first one, so a session that is renamed (`/rename`, a new `-n`) keeps its refresh mode, model, launch flags, working-hours and no-park patterns, handoff folder, lineage, limit fallback and picture. Without it a new name looked like a new session: default settings, a second handoff folder, a new lineage.
+- One helper, `session-alias.js`, used where a session is looked up by name (snapshot, refresh settings, handoff and lineage folders, limit fallback, pictures, reports). A session in the snapshot carries `aka` (its other names) for scripts.
+- `<data folder>/aliases.json` (same map) is read live and merged over the bundled setting: an alias can be added or dropped without a restart (`{ "<name shown>": [] }` drops one).
+- With no alias set nothing changes. QA: `node qa/qa-session-alias.js`.
+
 ## 2026-12-24 — Usage-limit fallback for named sessions
 - Optional `limitFallback` in `mesh.local.json`: a named session on `from` is moved to `to` (`/model <id>`, safe point only) when its own weekly model limit reaches 100%, and back after the reset. Never types anything else, does nothing while a dialog is on screen, skipped when "All models" is also at 100%. State in `model-fallback.json`, one log line each way. Outage fallback is unchanged.
 - Team config only (no code change): more sessions use the limit fallback, and the compact fallback skips two more sessions.

@@ -6,9 +6,10 @@
 // The handoff itself carries the id too (a "Lineage:" line under its title), so a session started by hand from it can keep it.
 // Backfill (once): the refresh log's DONE lines (old → new, by name) and sessions with the same name on the same Mac.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const ALIAS = require('./session-alias');   // a renamed session keeps its folder, so it keeps its lineage
 
 const slug = n => String(n).replace(/[^\p{L}\p{N}_.()-]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 80) || 'session';
-const fileOf = (dir, name) => path.join(dir, slug(name), 'lineage.json');
+const fileOf = (dir, name) => path.join(ALIAS.dir(dir, name, slug), 'lineage.json');
 const newLid = () => 'L-' + crypto.randomBytes(5).toString('hex');
 
 function read(dir, name) { try { return JSON.parse(fs.readFileSync(fileOf(dir, name), 'utf8')); } catch { return null; } }
@@ -23,7 +24,7 @@ function all(dir) {
 // sid → { lid, gen, name, why }
 function index(dir) {
   const m = new Map();
-  for (const l of all(dir)) for (const g of l.gens) m.set(g.sid, { lid: l.lid, gen: g.gen, name: l.name, why: g.why || '', start: g.start || 0, end: g.end || 0 });
+  for (const l of all(dir)) for (const g of l.gens) m.set(g.sid, { lid: l.lid, gen: g.gen, name: ALIAS.display(l.name), why: g.why || '', start: g.start || 0, end: g.end || 0 });
   return m;
 }
 

@@ -29,6 +29,7 @@
 const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto'), http = require('http');
 const { execFile, execFileSync } = require('child_process');
 const LINEAGE = require('./lineage');
+const ALIAS = require('./session-alias');   // one session, several names: a renamed session keeps its settings, handoff folder and lineage
 
 const HOME = os.homedir();
 // a team's own settings (gitignored): paths, per-session defaults, extra handoff/verification rules for named projects
@@ -44,7 +45,8 @@ const ARCHIVE_DAYS = 7, RETRY = 30 * 60e3;
 const REQUESTS = tilde(process.env.MESH_REFRESH_REQUESTS || LOCAL.requests || '~/.mesh/refresh-requests');
 const reqFile = name => path.join(REQUESTS, String(name).replace(/[\/\0]/g, '_'));
 function requestOf(name) {
-  try { const l = fs.readFileSync(reqFile(name), 'utf8').split('\n')[0].trim().slice(0, 120); return 'requested: ' + (l || 'no reason given'); } catch { return null; }
+  for (const n of ALIAS.names(name)) try { const l = fs.readFileSync(reqFile(n), 'utf8').split('\n')[0].trim().slice(0, 120); return 'requested: ' + (l || 'no reason given'); } catch { }
+  return null;
 }
 const MODES = ['nightly', 'weekends', 'sunday', 'exclude'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -78,7 +80,8 @@ const TEMPLATE = `# HANDOFF: <session name>  (updated <date time>)
 // "cwd" (the new generation starts in this folder, so its project CLAUDE.md loads), "verifyFiles" (3 verification questions are
 // written from these files; on a miss the session is told to re-read them, then the refresh fails and the owner is alerted).
 // re-read on every use (2026-11-25), so prompt edits apply without a restart
-const LOCAL_NOW = () => { try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'local', 'session-refresh.json'), 'utf8')); } catch { return LOCAL; } };
+const NAME_MAPS = ['sessions', 'model', 'ctxCapFor', 'launchArgs', 'timeFor', 'last', 'tok', 'parked', 'idleSkip', 'flushSkip', 'busyLogged', 'compactAt', 'floorWarned'];   // { session name: value } settings and state
+const LOCAL_NOW = () => { try { const L = JSON.parse(fs.readFileSync(path.join(__dirname, 'local', 'session-refresh.json'), 'utf8')); ALIAS.rekey(L, NAME_MAPS); return L; } catch { return LOCAL; } };
 // Working hours (2026-11-27): local/session-refresh.json "busyHours": [{ "match": "^Name", "schedule": "~/path/mode.json" | { ... },
 // "note": ["cmd", "arg", "{text}"] }]. schedule = { enabled, start "HH:MM", end "HH:MM", days [Mon=0..Sun=6], tz } (a file path
 // is read live, its "schedule" key). Inside those hours no automatic refresh, handoff or park runs for that session (manual ones
@@ -88,7 +91,7 @@ const LOCAL_NOW = () => { try { return JSON.parse(fs.readFileSync(path.join(__di
 // "Refresh now" inside the hours needs the owner's explicit order (the Mesh window / menu passes it; scripts and the API
 // without { owner: true } are refused).
 function busyOf(name, at) {
-  const b = (LOCAL_NOW().busyHours || []).find(x => { try { return new RegExp(x.match, 'i').test(name); } catch { return false; } }); if (!b) return null;
+  const b = (LOCAL_NOW().busyHours || []).find(x => { try { const re = new RegExp(x.match, 'i'); return ALIAS.any(name, n => re.test(n)); } catch { return false; } }); if (!b) return null;
   for (const one of [].concat(b.schedule || [])) { const r = inSchedule(one, at); if (r) return { until: r, note: Array.isArray(b.note) ? b.note : null, valve: b.valve !== false }; }
   return null;
 }
@@ -105,14 +108,14 @@ function inSchedule(sc, at) {
 }
 const EXTRA_OF = L => (L.extra || []).map(x => [new RegExp(x.match, 'i'), { handoff: x.handoff || '', verify: x.verify || '', first: x.first || '', after: x.after || '', flush: x.flush || null, cwd: x.cwd || '', verifyFiles: x.verifyFiles || [] }]);
 // and for every session: local/session-refresh.json "always": { "handoff": "...", "verify": "..." } (standing rules every generation inherits)
-const extraFor = name => { const L = LOCAL_NOW(), ALWAYS = L.always || {}, x = (EXTRA_OF(L).find(([re]) => re.test(name)) || [, {}])[1];
+const extraFor = name => { const L = LOCAL_NOW(), ALWAYS = L.always || {}, x = (EXTRA_OF(L).find(([re]) => ALIAS.any(name, n => re.test(n))) || [, {}])[1];
   return { handoff: [ALWAYS.handoff, x.handoff].filter(Boolean).join('\n'), verify: [ALWAYS.verify, x.verify].filter(Boolean).join(' '),
     first: x.first || '', after: x.after || '', flush: x.flush || null, cwd: x.cwd || '', verifyFiles: x.verifyFiles || [] }; };
 
 // Sessions that act AS the owner (reply in his name, run his monitors): a refresh fails unless the new session
 // really re-read its rulebook (incident 2026-11-17: a new generation worked from the handoff summary and broke detailed rules)
 const ACTS_AS_OWNER = (LOCAL.actsAsOwner || []).map(x => new RegExp(x, 'i'));
-const actsAsOwner = name => ACTS_AS_OWNER.some(re => re.test(name));
+const actsAsOwner = name => ACTS_AS_OWNER.some(re => ALIAS.any(name, n => re.test(n)));
 const real = p => { try { return fs.realpathSync(p); } catch { return p; } };
 // section 0 of a handoff: the rulebook files (existing files only, absolute)
 function rulebookOf(text) {
@@ -180,6 +183,7 @@ function createRefresh(ctx) {
     idleHours: LOCAL.idleHours || 48, noPark: LOCAL.noPark || [], parked: {} };
   try { const j = JSON.parse(fs.readFileSync(FILE, 'utf8')); cfg = { ...cfg, ...j, sessions: { ...cfg.sessions, ...(j.sessions || {}) }, notBefore: { ...cfg.notBefore, ...(j.notBefore || {}) }, reportOn: cfg.reportOn,
     model: { ...cfg.model, ...(j.model || {}) }, ctxCapFor: { ...cfg.ctxCapFor, ...(j.ctxCapFor || {}) }, launchArgs: { ...cfg.launchArgs, ...(j.launchArgs || {}) }, timeFor: { ...cfg.timeFor, ...(j.timeFor || {}) }, noPark: cfg.noPark }; } catch { }
+  let aliasVer = ALIAS.version(); ALIAS.rekey(cfg, NAME_MAPS);   // a renamed session (session-alias.js) keeps what was stored under its older name
   // launchArgs[name] (2026-11-25): extra claude flags for one session on every refresh/unpark, e.g. "--strict-mcp-config --mcp-config ~/x.json"
   // (no MCP servers, claude.ai connectors included). Only plain flags and paths: anything with quotes or shell characters is ignored.
   const xargs = name => { const a = String({ ...(cfg.launchArgs || {}), ...(LOCAL_NOW().launchArgs || {}) }[name] || '').trim(); return a && /^[\w\s.:/~=,@+-]+$/.test(a) ? ' ' + a : ''; };
@@ -200,12 +204,12 @@ function createRefresh(ctx) {
   const named = s => s.name && !s.auto && !s.headless && !/^[\w-]{8}$/.test(s.name);
   const modeOf = name => MODES.includes(cfg.sessions[name]) ? cfg.sessions[name] : 'nightly';
   const live = sid => local().find(s => s.sid === sid);
-  const notBeforeOf = name => { for (const [k, v] of Object.entries(cfg.notBefore || {})) if (name.startsWith(k)) return Date.parse(v) || 0; return 0; };
+  const notBeforeOf = name => { for (const [k, v] of Object.entries(cfg.notBefore || {})) if (ALIAS.any(name, n => n.startsWith(k))) return Date.parse(v) || 0; return 0; };
 
   // where the handoff goes (2026-11-08): ONE canonical place for every session, <handoffs>/<session name>/HANDOFF.md.
   // A project-folder copy becomes a one-line pointer, except in projects run by Hermes (their HANDOFF.md is part of the project).
-  const handoffDir = s => path.join(FALLBACK, slug(s.name));
-  const canonical = name => path.join(FALLBACK, slug(name), 'HANDOFF.md');
+  const handoffDir = s => ALIAS.dir(FALLBACK, s.name, slug);          // a renamed session keeps its folder
+  const canonical = name => path.join(ALIAS.dir(FALLBACK, name, slug), 'HANDOFF.md');
   // a Hermes-run project keeps its own HANDOFF.md (its instructions and jobs read it): never replaced by a pointer
   const hermesProject = (f, name) => {
     const d = path.dirname(f); if (/\(Hermes\)/i.test(name || '') || (local().find(x => x.name === name) || {}).kind === 'hermes') return true;
@@ -674,7 +678,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
         await sleep(5000); strays(name, s, kids, newSid);
       }
       log(`DONE  ${name}: ${s.sid.slice(0, 13)} → ${newSid.slice(0, 13)} in ${cfg.last[name].secs}s; handoff ${hand.replace(HOME, '~')}`);
-      try { fs.unlinkSync(reqFile(name)); log(`REQ   ${name}: refresh request file removed`); } catch { }       // any successful refresh answers a pending request
+      for (const n of ALIAS.names(name)) try { fs.unlinkSync(reqFile(n)); log(`REQ   ${name}: refresh request file removed`); } catch { }       // any successful refresh answers a pending request
       journal(null);
       if (draft) {                        // the box of the new session gets the unsent text back, not sent
         for (let i = 0; i < 120 && live(newSid) && live(newSid).health === 'working'; i++) await sleep(5000);
@@ -688,7 +692,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
       return { ok: true, sid: newSid };
     } catch (e) { return fail('error: ' + String(e && e.message || e).slice(0, 160)); }
   }
-  const matchAny = (list, name) => (list || []).some(p => name.startsWith(p));
+  const matchAny = (list, name) => (list || []).some(p => ALIAS.any(name, n => n.startsWith(p)));
 
   // scripts that keep a session alive by its id (local/session-refresh.json "keepers": folders): they now keep the new one,
   // so a reboot or a keeper run never brings the old conversation back as a duplicate. Backups go to the archive.
@@ -811,7 +815,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
   async function compactFallback(s, now = Date.now()) {
     const cf = LOCAL_NOW().compactFallback; if (!cf || !cf.enabled || !cfg.enabled || running) return null;
     if (!s.pane || s.kind === 'hermes' || !s.ctx || s.health !== 'idle' || s.status === 'busy') return null;
-    if ((cf.skip || []).some(p => { try { return new RegExp(p, 'i').test(s.name); } catch { return false; } })) return null;
+    if ((cf.skip || []).some(p => { try { const re = new RegExp(p, 'i'); return ALIAS.any(s.name, n => re.test(n)); } catch { return false; } })) return null;
     const capFor = (LOCAL_NOW().ctxCapFor || {})[s.name] || cfg.ctxCapFor[s.name];
     const lim = Math.min(capFor || cfg.ctxCap, s.ctxMax ? 0.6 * s.ctxMax : Infinity), loopLim = Math.min(lim, capFor || cfg.loopCap);
     const cap = s.ctx > lim ? lim : (s.ctx > loopLim && loopInfo(s)) ? loopLim : 0; if (!cap) return null;
@@ -845,6 +849,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
       await ctx.sendToSession(sid, h.isH ? '/quit' : '/exit'); await sleep(12000);
       if (h.pane && ctx.panes.has(h.pane)) ctx.tmux(['kill-pane', '-t', h.pane]); if (h.isH && h.pane) ctx.hermes.forget(h.pane);
     }
+    if (aliasVer !== ALIAS.version()) { aliasVer = ALIAS.version(); if (ALIAS.rekey(cfg, NAME_MAPS)) log('ALIAS settings moved to the shown session name'); }
     if (!cfg.enabled || running) { save(); return; }
     // parents first, then their sub-sessions (a child's parent takes it over in its handoff before the child is refreshed)
     const list = local().filter(s => named(s) && modeOf(s.name) !== 'exclude').sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0));
@@ -897,7 +902,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
   }
   // a parked session comes back from its handoff as the next generation of its lineage (same name, folder, tmux session, model)
   async function unpark(name) {
-    const p = cfg.parked[name]; if (!p) return { ok: false, err: 'not parked: ' + name };
+    name = ALIAS.display(name); const p = cfg.parked[name]; if (!p) return { ok: false, err: 'not parked: ' + name };
     if (local().some(x => x.name === name)) { delete cfg.parked[name]; save(); return { ok: false, err: 'a session with this name is already running' }; }
     const newSid = crypto.randomUUID(), model = cfg.model[name] || p.model;
     const base = `--dangerously-skip-permissions --session-id ${newSid} -n ${q1(name)}`;
@@ -933,6 +938,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     set(p) {
       if (typeof p.enabled === 'boolean') { cfg.enabled = p.enabled; log(`SET   refresh ${p.enabled ? 'on' : 'off'}`); }
       if (/^\d{1,2}:\d{2}$/.test(p.time || '')) cfg.time = p.time;
+      if (p.session) p = { ...p, session: ALIAS.display(p.session) };   // either name sets the one session
       if (p.session && MODES.includes(p.mode)) { cfg.sessions[p.session] = p.mode; log(`SET   ${p.session}: ${p.mode}`); }
       if (p.session && 'model' in p) { if (p.model && /^(opus|sonnet|haiku|fable)$/.test(p.model)) cfg.model[p.session] = p.model; else delete cfg.model[p.session]; log(`SET   ${p.session}: model ${p.model || 'as it is'} (from its next refresh)`); }
       if (+p.ctxCap >= 50e3) cfg.ctxCap = +p.ctxCap; if (+p.loopCap >= 50e3) cfg.loopCap = +p.loopCap; if (+p.idleHours >= 12) cfg.idleHours = +p.idleHours;
