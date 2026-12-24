@@ -425,8 +425,9 @@ ipcMain.on('pty:kill', (_e, id) => { const p = ptys.get(id); if (p) try { p.proc
 // ---------------- control of sessions running in Terminal.app ----------------
 function osa(lines) {
   if (process.platform !== 'darwin') return Promise.resolve({ ok: false, out: 'notfound', err: 'Terminal.app control is macOS only' });
-  return new Promise(res => execFile('/usr/bin/osascript', lines.flatMap(l => ['-e', l]),
-    (err, so, se) => res({ ok: !err, out: (so || '').trim(), err: (se || '').trim() })));
+  // with a time limit: a Terminal.app that does not answer (a dialog, a hang) held up every later message of that session for ever
+  return new Promise(res => execFile('/usr/bin/osascript', lines.flatMap(l => ['-e', l]), { timeout: 30e3, killSignal: 'SIGKILL' },
+    (err, so, se) => res({ ok: !err, out: (so || '').trim(), err: err && err.killed ? 'Terminal.app did not answer for 30 s: look there before you send it again' : (se || '').trim() })));
 }
 const asStr = s => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 
@@ -681,7 +682,7 @@ async function paneLock(key, waitMs = 10000) {
 const paneUnlock = p => { if (typeof p === 'string') try { fs.rmSync(p, { recursive: true, force: true }); } catch { } };
 // The same text to the same session while it is still on its way is sent once; every caller gets that send's answer
 // (a double tap on the phone, a Retry while the first try still ran). opts.id: a caller's own message id, remembered
-// for an hour, so a retry after a timeout can't send it twice.
+// for a day, so a retry after a timeout can't send it twice.
 const sendsInFlight = new Map(), sentIds = new Map(), sendChains = new Map();
 // opts.human: typed by you (the room on the other Mac, the phone: /api/send). Every other caller is automation, so the
 // prompt is logged as automatic and the room shows it as a notice, not as your message (auto-prompts.js).
@@ -697,9 +698,12 @@ async function sendToSession(sid, text, opts = {}) {
   const p = (prev ? prev.then(one) : one()).catch(e => ({ ok: false, err: String((e && e.message) || e) }));
   if (ck) { sendChains.set(ck, p); p.then(() => { if (sendChains.get(ck) === p) sendChains.delete(ck); }); }
   sendsInFlight.set(k, p); p.then(() => sendsInFlight.delete(k));
-  if (idKey) { sentIds.set(idKey, { p, at: Date.now() }); for (const [i, v] of sentIds) if (Date.now() - v.at > 3600e3 || sentIds.size > 500) sentIds.delete(i); else break; }
+  if (idKey) { const e = { p, at: Date.now() }; sentIds.set(idKey, e); p.then(r => { if (r && r.ok === false && sentIds.get(idKey) === e) sentIds.delete(idKey); });      // refused: the same message may try again under its id
+    for (const [i, v] of sentIds) if (Date.now() - v.at > 864e5 || sentIds.size > 500) sentIds.delete(i); else break; }
   return p;
 }
+// did the message with this id arrive? A phone page that was closed while it waited asks this when it opens again
+async function sentState(sid, id) { const e = sentIds.get(sid + '\0' + String(id).slice(0, 200)), r = e && await e.p; return { known: !!e, ok: !!e && !(r && r.ok === false) }; }
 async function sendOnce(s, text, opts) {
   if (s.watchOnly) return { ok: false, err: 'a watched script — view only' };
   if (s.kind === 'hermes' && s.hermesPane) return hermesSend(s.hermesPane, text);
@@ -723,7 +727,7 @@ async function sendOnce(s, text, opts) {
         if (claudeDraft(s.pane)) { if (Date.now() - t0 >= patience) return busyErr(); await new Promise(r => setTimeout(r, 500)); continue; }   // typed meanwhile: wait again (unlocks)
       }
       if (s.owner) { const r = ctlSend(s.owner, text, true); await new Promise(r2 => setTimeout(r2, 150)); return r; }   // its Enter follows 60 ms later
-      if (s.tty && s.kind !== 'bg') return await extSend(s.tty, text);
+      if (s.tty && s.kind !== 'bg') { const r = await extSend(s.tty, text); return r && r.out === 'notfound' ? { ...r, ok: false, err: 'its terminal was not found' } : r; }      // nowhere to type it: not sent
       return { ok: false, err: 'background session — view only' };
     } finally { paneUnlock(lk); }
   }
@@ -1552,7 +1556,7 @@ function initPhone() {
     folderHere: rel => folderMirror.here(rel),
     cards: { summary: () => cards.summary(localSessions()), get: (sid, force) => { const s = localSessions().find(x => x.sid === sid); return s ? cards.card(s, { force: !!force, waitMs: 1500 }).then(c => c && { ...c, refreshed: refresher && refresher.lastFor(s.name) }) : null; }, ask: sid => sendToSession(sid, CARD_ASK) },   // times beside prompts/replies in the phone terminal
     commandsFor,
-    sendToSession, interruptSession,
+    sendToSession, sentState, interruptSession,
     logEngine, noteInput: (d, src) => updater.noteInput(d, src), hotRoot: () => updater.hotRoot(), resumeOnMac: (sid, opts) => { if (!win) return { ok: false }; win.webContents.send('phone:resume', sid, opts); return { ok: true }; },
     handoff,
     orchestrator: { get: cwd => orchestratorFor(fromTildeP(cwd)), set: (cwd, o) => setOrchestrator(fromTildeP(cwd), o) },

@@ -16,7 +16,7 @@ document.addEventListener('animationstart', e => { if (e.animationName === 'live
 function glowAll() { for (const a of document.getAnimations()) if (a.animationName === 'liveGlow') glowSync(a); }
 
 let snap = { sessions: [], models: [], ptys: [] };
-let selected = null;
+let selected = null, selWas = null;      // selWas: { sid, name, onPeer } of the selected session, to find the one that takes over from it
 let bell = store.get('bell', true);
 const prevHealth = new Map();
 // sessions that finished (or stopped to ask you something) and you haven't looked at yet → red title, soft blink
@@ -250,6 +250,7 @@ window.api.onTelemetry(s => {
   snap = s;
   if (s.ready) $('#loading').style.display = 'none';
   if (window.refreshMigrate) window.refreshMigrate(s.sessions);   // a refreshed session keeps its orbit (refresh-ui.js)
+  followSelected();
   viz.update(s);
   renderHeader(); renderList(); renderToday(); renderPanel(); syncPeerTerms(); syncTermTitles(); notifyTransitions(); renderRail(); renderBoard();
   if (window.chatTheme) window.chatTheme.update();
@@ -610,7 +611,7 @@ function select(sid) {
   seen(sid);
   const ms = sid && snap.sessions.find(x => x.sid === sid);
   if (isMini() && bringTerm(ms)) { selected = sid; viz.selected = sid; $('#panel').classList.add('hidden'); miniShow('term'); activate(termOf(ms)); renderList(); return; }
-  selected = sid; viz.selected = sid;
+  selected = sid; viz.selected = sid; selWas = ms ? { sid, name: ms.name, onPeer: !!ms.onPeer } : null;
   $('#panel').classList.toggle('hidden', !sid);
   $('#panelBody').innerHTML = sid ? '<div id="pStatic"></div><div id="pCtl"></div>' : '';
   if (sid) { renderCtl(); renderPanel(); }
@@ -759,7 +760,7 @@ function renderViewCtl(s, box) {
   $('#cSend').onclick = async () => {
     const v = ta.value.trim(); if (!v) return;
     const r = await sessSend(s, v);
-    if (r && r.ok === false) toast('Send failed: ' + (r.err || '')); else { ta.value = ''; viz.command(s.sid); toast('Sent to ' + s.name); }
+    if (r && r.ok === false) toast('Send failed: ' + (r.err || '')); else { if (ta.value.trim() === v) ta.value = ''; viz.command(s.sid); toast('Sent to ' + s.name); }
   };
   ta.onkeydown = e => { if (e.key === 'Enter' && e.metaKey) { e.preventDefault(); $('#cSend').click(); } };
   $('#cEsc').onclick = async () => {
@@ -770,6 +771,22 @@ function renderViewCtl(s, box) {
   if (!s.canSend) for (const id of ['#cSend', '#cEsc', '#cText']) $(id).disabled = true;
 }
 
+// Words in the details panel's box, by session: not sent yet when you looked at another session, or refused. They come back when that session's
+// panel is drawn. After a refresh (a new id) they, and the open panel, go on with the session that took over.
+const ctlText = new Map();      // sid → { name, onPeer, text }
+const heirOf = (sid, w) => snap.sessions.find(x => x.prevSid === sid) || (w && w.name && snap.sessions.filter(x => x.name === w.name && !x.dupOf && !!x.onPeer === !!w.onPeer).pop()) || null;
+function ctlKeep(s, text) { const o = ctlText.get(s.sid); ctlText.set(s.sid, { name: s.name, onPeer: !!s.onPeer, text: o && o.text ? text + '\n' + o.text : text }); }
+function ctlFill(s) {
+  for (const [k, w] of [...ctlText]) if (k !== s.sid && !snap.sessions.some(x => x.sid === k) && (heirOf(k, w) || {}).sid === s.sid) { ctlText.delete(k); ctlKeep(s, w.text); }
+  const ta = $('#cText'), w = ctlText.get(s.sid); if (ta && w && !ta.value) ta.value = w.text;
+}
+function followSelected() {
+  if (!selected || !selWas || selWas.sid !== selected || snap.sessions.some(x => x.sid === selected)) return;
+  const h = heirOf(selected, selWas); if (!h) return;
+  const ta = $('#cText'), typing = ta && document.activeElement === ta;
+  selected = viz.selected = h.sid; selWas = { sid: h.sid, name: h.name, onPeer: !!h.onPeer };      // no terminal comes to the front by itself
+  if ($('#pCtl')) { renderCtl(); if (typing && $('#cText')) $('#cText').focus(); }
+}
 function renderCtl() {
   const s = cur(); const box = $('#pCtl'); if (!box || !s) return;
   if (s.viewPeer) return renderViewCtl(s, box);
@@ -790,14 +807,20 @@ function renderCtl() {
       ext ? 'Lives in a Terminal.app window. Prompts are typed into that tab via AppleScript (first use asks for Automation permission). Multi-line text is sent as one line.' :
       'Background job — view only.'}</div></div>`;
   const send = async (text) => {
-    const s = cur(); if (!s || !text) return;
-    let r;
-    if (s.onPeer || s.owner || s.tty) r = await sessSend(s, text);
+    const s = cur(); if (!s) { toast('Not sent: this session has ended'); return false; } if (!text) return false;
+    let r = { ok: false, err: 'no terminal to type into' };
+    if (s.onPeer || s.owner || s.tty) r = await sessSend(s, text).catch(e => ({ ok: false, err: e.message }));
     if (r && (r.ok === false || r.out === 'notfound')) { toast(r.out === 'notfound' ? 'No Terminal.app tab found for ' + s.tty : 'Send failed: ' + (r.err || '')); return false; }
     viz.command(s.sid); toast('Sent to ' + s.name); return true;
   };
-  $('#cSend').onclick = async () => { const f = $('#cText'), v = f.value.trim(); if (!v) return; f.value = ''; if (await send(v).catch(() => false) === false && !f.value) f.value = v; };   // not sent: the words come back
-  const ta = $('#cText');
+  $('#cSend').onclick = async () => {
+    const f = $('#cText'), v = f.value.trim(); if (!v) return; f.value = ''; ctlText.delete(s.sid);
+    if (await send(v).catch(() => false) !== false) return;
+    ctlKeep(s, v); const c = cur(), now = $('#cText'); if (!now) return;      // not sent: the words come back, into the box of their own session
+    if (!c || c.sid === s.sid) now.value = ctlText.get(s.sid).text; else ctlFill(c);
+  };
+  const ta = $('#cText'); ctlFill(s);
+  ta.addEventListener('input', () => { if (ta.value) ctlText.set(s.sid, { name: s.name, onPeer: !!s.onPeer, text: ta.value }); else ctlText.delete(s.sid); });
   const insertAt = t => { const a = ta.selectionStart, b = ta.selectionEnd; ta.value = ta.value.slice(0, a) + t + ta.value.slice(b); ta.selectionStart = ta.selectionEnd = a + t.length; ta.focus(); };
   ta.addEventListener('paste', async e => {
     const types = [...(e.clipboardData?.types || [])];
@@ -1702,7 +1725,7 @@ addEventListener('focus', () => { if (document.body.dataset.view === 'mesh') ret
 // window's own terminals. Panel layout and window position already keep themselves.
 window.api.update.onSave(why => {
   const scroll = {}; for (const id of ['list', 'side', 'panelBody', 'histList']) { const e = document.getElementById(id); if (e) scroll[id] = e.scrollTop; }
-  const c = $('#cText'), state = { view: document.body.dataset.view, selected, activeTerm, activeSid: sidForTerm(activeTerm), scroll, draft: c ? c.value : '' };
+  const c = $('#cText'), state = { view: document.body.dataset.view, selected, activeTerm, activeSid: sidForTerm(activeTerm), scroll, draft: c ? c.value : '', drafts: [...ctlText] };
   const own = why !== 'hot' ? [] : [...terms].filter(([, t]) => !t.peer && t.ser && !t.exited).map(([id, t]) => { flushTerm(t); let saved = ''; try { saved = t.ser.serialize({ scrollback: 1500 }); } catch { } return { id, title: t.title, kind: t.kind, saved }; });
   window.api.update.saved(state, own);
 });
@@ -1724,6 +1747,7 @@ function updateNote(n) {
   for (let i = 0; i < 120 && !snap.ready; i++) await new Promise(r => setTimeout(r, 250));
   await new Promise(r => setTimeout(r, 1500));
   if (st.view) setView(st.view);
+  for (const [k, w] of st.drafts || []) ctlText.set(k, w);
   if (st.selected) select(st.selected);
   const live = (snap.sessions || []).find(s => s.sid === st.activeSid), tab = live ? termOf(live) : st.activeTerm;
   if (tab && terms.has(tab)) activate(tab);

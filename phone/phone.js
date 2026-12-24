@@ -128,7 +128,7 @@ viz.onTrash = (sid, phase) => {
   if (phase === 'refuse') return toast('Groups can\'t go in the black hole');
   if (!s) return phase === 'check' ? 'gone' : undefined;
   if (phase === 'check') { if (!s.viewPeer && !s.offline && (s.owner || (s.tty && s.kind !== 'bg') || s.onPeer)) return true; toast(`${s.name} is view-only`); return false; }
-  if (phase === 'send') return api('/api/send', { sid: s.sid, text: '/exit' }).then(r => toast(r.ok === false || r.out === 'notfound' ? 'Failed' : `/exit → ${s.name}`));
+  if (phase === 'send') return sendMsg(s.sid, '/exit', newMsgId()).then(r => toast(r.ok ? `/exit → ${s.name}` : `Not sent to ${s.name}: ${r.err}`));
   if (phase === 'stuck') toast(`${s.name} didn't exit`);
 };
 viz.lite = true;   // iPhone: lighter renderer (renderer/*.js `lite`) — fewer pixels and frames, bubbles kept apart, one-line tags
@@ -239,12 +239,12 @@ function render() {
 // ---------- sheets ----------
 let sheetKind = null;
 function sheet(kind, html, full) {
-  sheetKind = kind; $('#sheetBody').innerHTML = html;
+  stash($('#sheetBody')); sheetKind = kind; $('#sheetBody').innerHTML = html;
   $('#sheet').classList.toggle('full', !!full); $('#sheet').classList.remove('hidden');
   const x = $('#sheetBody .x'); if (x) x.onclick = closeSheet;
 }
 function closeSheet() {
-  const wasTerm = sheetKind === 'term';
+  const wasTerm = sheetKind === 'term'; stash($('#sheetBody'));
   $('#sheet').classList.add('hidden'); sheetKind = null; selected = null; viz.selected = view === 'split' ? splitSid : null; setTab(view, true);
   if (wasTerm && view === 'split') renderSplit(true);               // the pane gets the live terminal back
 }
@@ -321,7 +321,7 @@ function renderSession(first) {
   pcWire();
   { const b = $('#sLive'); if (b) b.onclick = () => openLive(s.sid); }
   if (can) {
-    $('#sSend').onclick = async () => { const f = $('#sText'), v = withAtts(f.value, f._atts || []); if (!v) return; const r = await api('/api/send', { sid: s.sid, text: v }).catch(() => ({ ok: false, err: 'no connection' })); if (r.ok !== true) return toast('Not sent' + (r.err || r.error ? ': ' + (r.err || r.error) : '')); takeAtts(f); f.value = ''; toast('Sent'); };
+    wireBox($('#sText'), $('#sSend'), s.sid, { said: 'Sent to ' + s.name });
     $('#sInt').onclick = async () => { await api('/api/interrupt', { sid: s.sid }); toast('Interrupt sent'); };
     $('#sAtt').onclick = () => attachInto($('#sText'), { sid: s.sid });
     document.querySelectorAll('#sheetBody [data-c]').forEach(b => b.onclick = () => runCmd(s, b.dataset.c));
@@ -351,13 +351,12 @@ function renderViewSession(s) {
     <div class="row"><button class="primary" id="sSend">Send</button><button id="sInt">Stop job</button></div>` : '<div class="meta">Send and stop work only while the job runs.</div>'}
     <div class="meta">${esc(s.hostLabel)} is a view-only machine: no terminal, no transcript, no resume.</div>`);
   if (!s.canSend) return;
-  $('#sSend').onclick = async () => { const f = $('#sText'), v = withAtts(f.value, f._atts || []); if (!v) return; const r = await api('/api/send', { sid: s.sid, text: v }); takeAtts(f); if (r.ok === false) return toast('Send failed' + (r.err ? ': ' + r.err : '')); $('#sText').value = ''; toast('Sent'); };
+  wireBox($('#sText'), $('#sSend'), s.sid, { said: 'Sent to ' + s.name });
   $('#sInt').onclick = async () => { if (!confirm(`Stop the job ${s.name}?`)) return; const r = await api('/api/interrupt', { sid: s.sid }); toast(r.ok === false ? 'Stop failed' + (r.err ? ': ' + r.err : '') : 'Stop sent'); };
 }
 async function runCmd(s, cmd) {
   if (/^\/(clear|exit)$/.test(cmd) && !confirm(`Run ${cmd} in ${s.name}? This can't be undone.`)) return;
-  const r = await api('/api/send', { sid: s.sid, text: cmd });
-  toast(r.ok === false || r.out === 'notfound' ? 'Failed' : `${cmd} → ${s.name}`);
+  const r = await sendMsg(s.sid, cmd, newMsgId()); toast(r.ok ? `${cmd} → ${s.name}` : `${cmd} not sent to ${s.name}: ${r.err}`);
 }
 const ALL_BUILTIN = ['/compact', '/clear', '/context', '/cost', '/usage', '/status', '/todos', '/doctor', '/help', '/model', '/skills', '/agents', '/mcp', '/memory', '/config', '/permissions', '/hooks', '/init', '/review', '/release-notes', '/export', '/rewind', '/resume', '/remote-control', '/exit'];
 async function openCommands(s) {
@@ -424,7 +423,9 @@ function openBroadcast() {
     <textarea id="bText" rows="4" placeholder="Message all sessions…"></textarea><div class="row"><button class="primary" id="bGo">Send to ${ctl.length}</button></div>`);
   $('#bGo').onclick = async () => {
     const v = $('#bText').value.trim(); if (!v || !ctl.length || !confirm(`Send to ${ctl.length} sessions?`)) return;
-    const r = await Promise.all(ctl.map(s => api('/api/send', { sid: s.sid, text: v }).catch(() => ({ ok: false })))), missed = ctl.filter((s, i) => !r[i] || r[i].ok !== true).map(s => s.name); toast(missed.length ? `Sent to ${ctl.length - missed.length} of ${ctl.length}. Not sent to ${missed.join(', ')}` : 'Broadcast sent'); closeSheet();
+    const ids = ctl.map(newMsgId), r = await Promise.all(ctl.map((s, i) => sendMsg(s.sid, v, ids[i]))), missed = ctl.filter((s, i) => !r[i].ok);
+    ctl.forEach((s, i) => { if (!r[i].ok) { keep(s.sid, { n: ++msgNo, sid: s.sid, name: nameOf(s.sid) || s.name, typed: v, atts: [], again: { v, mid: ids[i] }, at: Date.now() }); fill(s.sid); } });      // it waits in their boxes
+    toast(missed.length ? `Sent to ${ctl.length - missed.length} of ${ctl.length}. Not sent to ${missed.map(s => s.name).join(', ')}` : 'Broadcast sent'); closeSheet();
   };
 }
 
@@ -524,31 +525,77 @@ function atMenuPhone(box, inp) {
 }
 // A message to a session goes through the same guarded send as the Mac's room (/api/send): one sender at a time, in order, never
 // into a question on its screen. As raw keys it merged with another sender's text, and its Enter answered an open question.
-// What could not be sent waits in unsent[sid] and comes back into that session's own box, with its attachments.
-const sendQ = {}, unsent = {};
+// kept[sid] = what belongs into a session's box: words that could not be sent, and words not sent yet when the page drew the box
+// again (Chat/Terminal, another session and back). One stands in the box, the next follows when it is gone. A session that was
+// replaced (its refresh gives it a new id) hands them to the one that took over. They outlive a reload of the page, like the
+// messages still under way: iOS closes a page in the background, and what the Mac had not confirmed comes back into its box.
+const KEPT = 'mesh.kept', sendQ = {}, kept = {}, flying = new Set(); let msgNo = 0;
 const newMsgId = () => 'ph' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-function giveBack(sid) {
-  const u = unsent[sid], inp = u && [...document.querySelectorAll('.tIn')].find(x => x._sid === sid); if (!inp || inp.value || (inp._atts || []).length) return;
-  inp.value = u.typed; inp._atts = u.atts; if (u.atts.length) drawAtts(inp); inp._again = u.again; delete unsent[sid];
+const nameOf = sid => { const s = snap.sessions.find(x => x.sid === sid); return s ? s.name.replace(/ \(duplicate\)$/, '') : ''; };
+function heirOf(sid, name) {                                        // who runs on for this id: itself, the one that replaced it, or the one with its name
+  const S = snap.sessions, h = S.find(x => x.sid === sid) || S.find(x => x.prevSid === sid) || (name && S.filter(x => x.name === name && !x.dupOf).pop());
+  return h ? h.sid : sid;
 }
+function saveKept() {
+  const slim = (u, sid, sent) => ({ sid, sent, name: u.name, typed: u.typed, atts: u.atts.map(a => ({ ...a, url: '' })), again: u.again, at: u.at });
+  const all = [...Object.entries(kept).flatMap(([sid, l]) => l.map(u => slim(u, sid, u.unsure))), ...[...flying].map(u => slim(u, u.sid, 1))];
+  try { if (all.length) localStorage.setItem(KEPT, JSON.stringify(all.slice(-50))); else localStorage.removeItem(KEPT); } catch { }
+}
+function keep(sid, u) { const l = kept[sid] || (kept[sid] = []); if (!l.includes(u)) l.push(u); l.sort((a, b) => a.n - b.n); saveKept(); }
+function unkeep(sid, u) { const l = (kept[sid] || []).filter(x => x !== u); if (l.length) kept[sid] = l; else delete kept[sid]; saveKept(); }
+const boxesOf = root => [...root.querySelectorAll('.tIn,#pText,#sText')].filter(f => f._sid);
+function fill(sid) {
+  if (snap.sessions.some(x => x.sid === sid)) for (const k of Object.keys(kept)) if (k !== sid && heirOf(k, kept[k][0].name) === sid) { const l = kept[k]; delete kept[k]; for (const u of l) keep(sid, u); }
+  const inp = boxesOf(document).filter(f => f._sid === sid).pop(); if (!inp || inp.value || (inp._atts || []).length) return;
+  if (inp._kept) { unkeep(sid, inp._kept); inp._kept = null; }      // you emptied the box
+  const u = (kept[sid] || [])[0]; if (!u) return;
+  inp._kept = u; inp.value = u.typed; inp._atts = u.atts.slice(); if (u.atts.length) drawAtts(inp); inp._again = u.again;
+}
+// before boxes are drawn anew or closed: what stands in them is kept (an emptied box means those words are not wanted any more)
+function stash(root) {
+  for (const f of boxesOf(root)) { const sid = f._sid, u = f._kept; f._sid = null;
+    if (f.value.trim() || (f._atts || []).length) keep(sid, Object.assign(u || { n: 0, name: nameOf(sid) || f._name, at: Date.now() }, { typed: f.value, atts: f._atts || [], again: f._again || null }));
+    else if (u) unkeep(sid, u); }
+}
+// one try to send: never more than 3 minutes (the Mac itself gives up after 2 1/2); anything but a clear yes is a no, with its reason
+const sendMsg = (sid, text, id) => Promise.race([api('/api/send', { sid, text, id }), new Promise(r => setTimeout(r, 180e3, { ok: false, unsure: true, err: 'no answer for 3 minutes' }))])
+  .then(r => r && r.ok === true && r.out !== 'notfound' ? r : { ...r, ok: false, err: (r && (r.err || r.error)) || (r && r.out === 'notfound' ? 'its terminal was not found' : 'the Mac refused it') }, () => ({ ok: false, unsure: true, err: 'no connection' }));      // unsure: it may have arrived all the same
+// o.enter: Enter sends; o.key(d): types a digit, the answer to a question on the screen; o.said: a toast when it is sent
+function wireBox(inp, btn, sid, o = {}) {
+  inp._sid = sid; inp._name = nameOf(sid);
+  const go = () => {
+    const typed = inp.value, v = withBox(inp); if (!v.trim()) return;        // the second tap of a double tap
+    const u = { n: (inp._kept && inp._kept.n) || ++msgNo, sid, name: nameOf(sid) || inp._name, typed, atts: takeAtts(inp), at: Date.now(),
+      again: inp._again && inp._again.v === v ? inp._again : { v, mid: newMsgId() } };      // the same words again go out under the same id: the Mac takes an id once, so they can't arrive twice
+    const was = inp._kept; inp._kept = inp._again = null; inp.value = ''; flying.add(u); if (was) unkeep(sid, was); else saveKept();
+    const drop = Room.pending(sid, typed, u.atts), landed = () => { flying.delete(u); saveKept(); };
+    sendQ[sid] = (sendQ[sid] || Promise.resolve()).then(() => sendMsg(sid, v, u.again.mid)).then(r => {
+      if (r.ok === true) { landed(); if (o.said) toast(o.said); setTimeout(() => fill(heirOf(sid, u.name)), 700); return; }      // the next kept words, but not under the second tap of a double tap
+      if (o.key && /pick an option/.test(r.err) && /^[1-9]$/.test(v.trim())) { landed(); drop(); return o.key(v.trim()); }      // a number, while a list is on the screen: that option
+      drop(); flying.delete(u); u.unsure = r.unsure; const to = heirOf(sid, u.name); keep(to, u); fill(to); toast(`Not sent${u.name ? ' to ' + u.name : ''}: ${r.err}`);
+    });
+  };
+  btn.onclick = go;
+  if (o.enter) inp.onkeydown = e => { if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return; e.preventDefault(); go(); };      // the Enter that closes a Korean or Japanese syllable is not Send
+  fill(sid);
+}
+const withBox = f => (f._atts || []).length ? withAtts(f.value, f._atts) : f.value;
+{ let l = []; try { l = JSON.parse(localStorage.getItem(KEPT)) || []; } catch { }      // from before a reload; a day is enough
+  for (const x of Array.isArray(l) ? l : []) if (x && x.sid && typeof x.typed === 'string' && Date.now() - x.at < 864e5) {
+    const u = { n: ++msgNo, sid: x.sid, name: x.name || '', typed: x.typed, atts: Array.isArray(x.atts) ? x.atts : [], again: x.again || null, at: x.at };
+    if (!x.sent || !u.again) { (kept[u.sid] = kept[u.sid] || []).push(u); continue; }
+    flying.add(u);                                                  // it was under way, or the connection broke: the Mac knows whether it arrived
+    api('/api/sent', { sid: u.sid, id: u.again.mid }).catch(() => null).then(r => { flying.delete(u); if (r && r.known && r.ok) return saveKept();
+      keep(u.sid, u); fill(heirOf(u.sid, u.name)); toast(`Not confirmed: your message to ${u.name || 'a session'} is back in its box`); });
+  } }
 function wireControls(box, id, sid) {
   const write = d => api('/api/term/' + encodeURIComponent(id), { data: d });
   box.querySelectorAll('.keys button').forEach(b => b.onclick = () => write(decodeURIComponent(b.dataset.k)));
-  const inp = box.querySelector('.tIn'); inp._sid = sid;
-  const go = () => { const typed = inp.value, v = (inp._atts || []).length ? withAtts(typed, inp._atts) : typed;
-    if (!sid) { takeAtts(inp); write(v); setTimeout(() => write('\r'), 60); inp.value = ''; return; }      // a plain terminal
-    if (!v.trim()) return;                                          // the second tap of a double tap
-    const atts = takeAtts(inp), mid = inp._again && inp._again.v === v ? inp._again.mid : newMsgId(), drop = Room.pending(sid, typed, atts); inp.value = ''; inp._again = null;
-    const fail = (why, again) => { drop(); unsent[sid] = { typed, atts, again }; giveBack(sid); const s = snap.sessions.find(x => x.sid === sid); toast(`Not sent${s ? ' to ' + s.name : ''}: ${why}`); };
-    sendQ[sid] = (sendQ[sid] || Promise.resolve()).then(() => api('/api/send', { sid, text: v, id: mid })).then(r => {
-      if (r && r.ok === true) return;
-      if (r && /pick an option/.test(r.err || '') && /^[1-9]$/.test(v.trim())) { drop(); return write(v.trim()); }      // a number, while a list is on the screen: that option
-      fail((r && (r.err || r.error)) || 'the Mac refused it');
-    }, () => fail('no connection', { v, mid }));                    // it may have arrived all the same: the same words again go out under the same id, so they can't arrive twice
-  };
-  atMenuPhone(box, inp); box.querySelector('.tGo').onclick = go; box.querySelector('.tAtt').onclick = () => attachInto(inp, { term: id });
-  inp.onkeydown = e => { if (e.key !== 'Enter') return; if (e.isComposing || e.keyCode === 229) return; e.preventDefault(); go(); };      // the Enter that closes a Korean or Japanese syllable is not Send
-  if (sid) giveBack(sid);
+  const inp = box.querySelector('.tIn'), btn = box.querySelector('.tGo');
+  atMenuPhone(box, inp); box.querySelector('.tAtt').onclick = () => attachInto(inp, { term: id });
+  if (sid) return wireBox(inp, btn, sid, { enter: true, key: write });
+  btn.onclick = () => { const v = withBox(inp); takeAtts(inp); write(v); setTimeout(() => write('\r'), 60); inp.value = ''; };      // a plain terminal
+  inp.onkeydown = e => { if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return; e.preventDefault(); btn.onclick(); };
 }
 // Claude Code's full redraws erase the scrollback (ESC[3J) — on the phone, keep the history so you can scroll back
 const keepHist = d => String(d).replace(/\x1b\[3J/g, '');
@@ -608,7 +655,7 @@ function openTerminal(id, sid) {
 // Grid: every live session as a card — health, speed sparkline, spend, context, latest activity — no
 //   terminal streams (iOS allows ~6 connections per host), so it stays light. Tap a card → Split on it,
 //   press and hold → what the session does.
-let view = 'split', splitSid = localStorage.getItem('mesh.splitSid') || null, paneKind = null;
+let view = 'split', splitSid = localStorage.getItem('mesh.splitSid') || null, splitName = localStorage.getItem('mesh.splitName') || '', paneKind = null;
 function setView(v) {
   view = v; document.body.dataset.view = v; localStorage.setItem('mesh.view', v);
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === v));
@@ -620,14 +667,16 @@ function setView(v) {
   requestAnimationFrame(() => viz.resize());
 }
 function tapSession(sid) { if (view === 'split') pickSplit(sid); else openSession(sid); }
+function stayWith(sid) { splitSid = sid; splitName = nameOf(sid); localStorage.setItem('mesh.splitSid', sid); localStorage.setItem('mesh.splitName', splitName); viz.selected = sid; }
 function pickSplit(sid) {
-  splitSid = sid; localStorage.setItem('mesh.splitSid', sid); viz.selected = sid;
+  stayWith(sid);
   if (view !== 'split') Pager.go('split'); else renderSplit(true);
 }
 function splitSession() {
   const S = snap.sessions;
-  let s = S.find(x => x.sid === splitSid);
-  if (!s) { s = S.find(x => x.owner && x.health === 'working') || S.find(x => x.owner) || S.find(x => x.health === 'working') || S[0]; if (s) { splitSid = s.sid; viz.selected = s.sid; } }
+  let s = S.find(x => x.sid === (splitSid && heirOf(splitSid, splitName)));      // a refreshed session goes on under a new id: stay with it, never land in another one
+  if (s && (s.sid !== splitSid || nameOf(s.sid) !== splitName)) stayWith(s.sid);
+  if (!s) { s = S.find(x => x.owner && x.health === 'working') || S.find(x => x.owner) || S.find(x => x.health === 'working') || S[0]; if (s) { splitSid = s.sid; splitName = nameOf(s.sid); viz.selected = s.sid; } }
   return s;
 }
 function renderSplit(force) {
@@ -637,7 +686,7 @@ function renderSplit(force) {
   $('#switch').innerHTML = S.map(x => `<button class="chip ${s && x.sid === s.sid ? 'on' : ''}" data-sid="${x.sid}"><span class="dot ${x.health}"></span><span class="cn">${esc(x.name)}</span>${x.health === 'working' ? `<small>${Math.round(x.tps)}</small>` : ''}</button>`).join('')
     || `<span class="meta" style="padding:6px 4px">${snap.ready ? 'No Claude Code sessions running.' : 'Connecting…'}</span>`;
   $('#switch').querySelectorAll('[data-sid]').forEach(b => b.onclick = () => pickSplit(b.dataset.sid));
-  if (!s) { $('#pane').innerHTML = ''; paneKind = null; return; }
+  if (!s) { stash($('#pane')); $('#pane').innerHTML = ''; paneKind = null; return; }
   const tid = s.owner || (!s.onPeer && s.pane) || null;            // a Mesh terminal, or the tmux pane the session runs in (2026-11-15)
   const kind = tid ? 'term' : 'ctl', chat = Room.wanted(s), key = kind + s.sid + (chat ? ':chat' : '');
   $('#tpName').textContent = s.name; $('#tpSub').textContent = s.health === 'working' ? 'Working…' : s.onPeer ? 'on the other Mac' : (s.model || '').replace('claude-', '');
@@ -656,7 +705,7 @@ function renderSplit(force) {
   const canSend = s.tty && s.kind !== 'bg';
   const ctlIn = `<div class="tin"><textarea id="pText" rows="1" placeholder="Message ${esc(s.name)}…"></textarea><button id="pAtt" aria-label="Attach a photo or file">${ICON.plus}</button><button class="primary" id="pSend" aria-label="Send">${ICON.up}</button></div>
           <div class="chips"><button id="pInt">Interrupt</button>${QUICK.slice(0, 5).map(c => `<button data-c="${c}">${c}</button>`).join('')}</div>`;
-  $('#pane').innerHTML = `<div id="paneHead"><div class="ph">${head}</div>${seg}${kind === 'term' && !seg ? '<button id="pFull" title="Full screen" aria-label="Full screen">' + ICON.expand + '</button>' : ''}<button id="pInfo" title="Details" aria-label="Details">${ICON.info}</button></div>` +
+  stash($('#pane')); $('#pane').innerHTML = `<div id="paneHead"><div class="ph">${head}</div>${seg}${kind === 'term' && !seg ? '<button id="pFull" title="Full screen" aria-label="Full screen">' + ICON.expand + '</button>' : ''}<button id="pInfo" title="Details" aria-label="Details">${ICON.info}</button></div>` +
     (chat ? `<div id="proom" class="room"></div>${kind === 'term' ? termControls(true) : canSend ? ctlIn : '<div class="meta">Background session — view only.</div>'}`
       : kind === 'term' ? `<div id="pxt"></div>${termControls()}`
       : `<div id="pScroll"><div id="pStats">${paneStats(s)}</div>${(s.tty && s.kind !== 'bg') ? `<div class="tin"><textarea id="pText" rows="2" placeholder="Message ${esc(s.name)}…"></textarea><button id="pAtt" aria-label="Attach a photo or file">${ICON.plus}</button><button class="primary" id="pSend" aria-label="Send">${ICON.up}</button></div>
@@ -668,9 +717,7 @@ function renderSplit(force) {
     Room.mount($('#proom'), s); window.meshPinTerm = () => Room.pin();
     if (kind === 'term') { if ($('#pFull')) $('#pFull').onclick = () => openTerminal(tid, s.sid); wireControls($('#pane'), tid, s.sid); }
     else if (canSend) {
-      $('#pSend').onclick = async () => { const f = $('#pText'), typed = f.value, atts = f._atts || [], v = withAtts(typed, atts); if (!v) return;
-        const r = await api('/api/send', { sid: s.sid, text: v }); if (r.ok === false || r.out === 'notfound') return toast('Send failed'); f.value = ''; Room.pending(s.sid, typed, takeAtts(f)); };
-      $('#pText').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#pSend').click(); } };
+      wireBox($('#pText'), $('#pSend'), s.sid, { enter: true });
       $('#pInt').onclick = async () => { await api('/api/interrupt', { sid: s.sid }); toast('Interrupt sent'); };
       $('#pAtt').onclick = () => attachInto($('#pText'), { sid: s.sid });
       $('#pane').querySelectorAll('[data-c]').forEach(b => b.onclick = () => runCmd(s, b.dataset.c));
@@ -682,7 +729,7 @@ function renderSplit(force) {
     if (termId && sheetKind !== 'term') { tes && tes.close(); }
     const send = $('#pSend');
     if (send) {
-      send.onclick = async () => { const f = $('#pText'), v = withAtts(f.value, f._atts || []); if (!v) return; const r = await api('/api/send', { sid: s.sid, text: v }); if (r.ok === false || r.out === 'notfound') return toast('Send failed'); f.value = ''; takeAtts(f); toast('Sent'); };
+      wireBox($('#pText'), send, s.sid, { said: 'Sent to ' + s.name });
       $('#pInt').onclick = async () => { await api('/api/interrupt', { sid: s.sid }); toast('Interrupt sent'); };
       $('#pAtt').onclick = () => attachInto($('#pText'), { sid: s.sid });
       $('#pane').querySelectorAll('[data-c]').forEach(b => b.onclick = () => runCmd(s, b.dataset.c));

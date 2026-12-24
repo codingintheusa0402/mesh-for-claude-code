@@ -301,7 +301,7 @@ print(json.dumps(out))`;
       // After a compact the next model call tells the new size, which can be hours away. Until then: what the compact kept plus what every
       // call of this session carries (its smallest call so far). Without this the session showed its old size and was compacted again (2026-12-25).
       if (!t.isSub && line.includes('"subtype":"compact_boundary"')) try { const j = JSON.parse(line), n = j.type === 'system' && j.compactMetadata && j.compactMetadata.postTokens, s = this.stat(t.sid);
-        if (n > 0) s.lastCtx = Math.min(s.lastCtx || Infinity, n + Math.min(s.minCtx || 75e3, 90e3)); } catch { }
+        if (n > 0) s.ctxEst = true, s.lastCtx = Math.min(s.lastCtx || Infinity, n + Math.min(s.minCtx || 75e3, 90e3)); } catch { }
       if (quiet) return;
       if (line.includes('"type":"user"') && !t.isSub) {
         let j; try { j = JSON.parse(line); } catch { return; }
@@ -382,7 +382,7 @@ print(json.dumps(out))`;
     }
     if (!t.isSub) {
       s.lastModel = m.model;
-      s.lastCtx = inp + cr + cw; if (s.lastCtx) s.minCtx = Math.min(s.minCtx || Infinity, s.lastCtx);
+      s.lastCtx = inp + cr + cw; s.ctxEst = false; if (s.lastCtx) s.minCtx = Math.min(s.minCtx || Infinity, s.lastCtx);
       s.lastAssistantAt = ts;
       if (out > 20) s.lastSpeed = out / dur;
       if (!quiet) for (const b of m.content || []) {
@@ -504,7 +504,7 @@ print(json.dumps(out))`;
         status: j.status, health, tty: !j.watchOnly && p.tty && !/^\?+$/.test(p.tty) ? '/dev/' + p.tty : null,   // a watched script gets no tty: nothing can type into it   // macOS prints ??, Linux ? for none
         cpu: p.cpu || 0, rssMb: Math.round((p.rss || 0) / 1024), etime: p.etime || '',
         startedAt: j.startedAt, version: j.version, remote: !!j.bridgeSessionId,
-        model, family: fam, ctx: s.lastCtx, ctxMax: (s.hermes && s.ctxMax) || ctxWindow(model),
+        model, family: fam, ctx: s.lastCtx, ctxEst: s.ctxEst || undefined, ctxMax: (s.hermes && s.ctxMax) || ctxWindow(model),
         modelAt: s.lastAssistantAt || 0,   // when the answer that `model` comes from was written: a /model typed after it does not show yet
         totalUsd: s.total.usd, todayUsd: s.today.usd, totalTok: s.total.in + s.total.out + s.total.cr + s.total.cw, todayTok: s.today.tok, tokHr, tokIn: s.total.in, tokOut: s.total.out,
         tokCacheRead: s.total.cr, tokCacheWrite: s.total.cw,

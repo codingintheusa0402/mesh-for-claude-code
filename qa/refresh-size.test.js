@@ -52,6 +52,11 @@ test('S6b a compact that could not be sent does not count as a try', async () =>
   W.ctx.sendToSession = async () => ({ ok: false, err: 'no' }); await W.tick(6); W.ctx.sendToSession = send; ck('S6b not counted', !(W.T.cfg().compactTry || {}).Unsent);
   await W.tick(60 * 20); ck('S6b still three real tries', compacts(W, s) === 3);
 });
+test('S6c an estimated size after a compact does not start the count of tries again', async () => {
+  writeLocal({ compactFallback: { enabled: true, minGapMin: 180 } }); const W = mk(), s = W.add('Guess', { ctx: 285e3, lastUseAt: clock.now() - 20 * 60e3 }); W.R.set({ session: 'Guess', mode: 'exclude' });
+  for (let i = 0; i < 7; i++) { await W.tick(60 * 3 + 5); s.ctx = 90e3; s.ctxEst = true; await W.tick(3); s.ctx = 285e3; s.ctxEst = false; }      // it looks small until the next real call, which shows the old size again
+  ck('S6c three tries', compacts(W, s) === 3); ck('S6c one alert', W.alerts.filter(x => /does not get smaller/.test(x.title)).length === 1);
+});
 test('S7 compacts that work go on for ever', async () => {
   writeLocal({ compactFallback: { enabled: true, minGapMin: 180 } }); const W = mk(), s = W.add('Works', { ctx: 300e3, lastUseAt: clock.now() - 20 * 60e3 }); W.R.set({ session: 'Works', mode: 'exclude' });
   for (let i = 0; i < 6; i++) { await W.tick(2); s.ctx = 100e3; await W.tick(200); s.ctx = 230e3 + i * 5e3; }
@@ -74,8 +79,8 @@ test('S10 the app shows the new size right after a compact', async () => {
   const reply = (id, n, sec) => c.processLine(t, JSON.stringify({ type: 'assistant', message: { id, model: 'claude-x', usage: { input_tokens: 10, cache_read_input_tokens: n - 10, output_tokens: 5 }, content: [] }, timestamp: at(sec) }), true);
   const comp = (post, sec) => c.processLine(t, JSON.stringify({ parentUuid: null, isSidechain: false, type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', timestamp: at(sec), compactMetadata: { trigger: 'manual', preTokens: 620641, postTokens: post } }), true);
   reply('a', 78e3, 1); reply('b', 620e3, 2); ck('S10 before', c.stat('sid-1').lastCtx === 620e3); comp(25406, 3); ck('S10 after a compact', c.stat('sid-1').lastCtx === 25406 + 78e3);
-  c.processLine(t, JSON.stringify({ type: 'user', message: { role: 'user', content: 'what is "subtype":"compact_boundary" ?' }, compactMetadata: { postTokens: 1 }, timestamp: at(4) }), true); ck('S10 a text about it changes nothing', c.stat('sid-1').lastCtx === 25406 + 78e3);
-  reply('c', 104e3, 5); ck('S10 the next call tells the exact size', c.stat('sid-1').lastCtx === 104e3); comp(90e3, 6); ck('S10 never larger than before', c.stat('sid-1').lastCtx === 104e3);
+  c.processLine(t, JSON.stringify({ type: 'user', message: { role: 'user', content: 'what is "subtype":"compact_boundary" ?' }, compactMetadata: { postTokens: 1 }, timestamp: at(4) }), true); ck('S10 a text about it changes nothing', c.stat('sid-1').lastCtx === 25406 + 78e3); ck('S10 marked as an estimate', c.stat('sid-1').ctxEst === true);
+  reply('c', 104e3, 5); ck('S10 the next call tells the exact size', c.stat('sid-1').lastCtx === 104e3 && !c.stat('sid-1').ctxEst); comp(90e3, 6); ck('S10 never larger than before', c.stat('sid-1').lastCtx === 104e3);
 });
 test('S11 a parked session that runs again leaves the parked list, everything else stays in it', async () => {
   writeLocal(); const W = makeWorld(), f = path.join(W.userData, 'session-refresh.json'), t = clock.now(), park = (sid, h) => ({ sid, at: t - h * 3600e3, handoff: '/x/HANDOFF.md', idleH: 60 });

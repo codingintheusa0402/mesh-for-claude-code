@@ -2,6 +2,16 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-25 — Words you typed stay with their session, also when it is refreshed
+- Phone: when several quick messages were refused, only the last one came back. Now all do, one after the other, with their attachments. They and half-typed words survive the switch between Chat and Terminal, a look at another session, a reload of the page and a refresh of the session.
+- Phone: when the open session was refreshed, the pane jumped to some other session. It now goes on with the one that took over. The Mac window's details panel does the same.
+- A session whose terminal cannot be found is "not sent" with that reason, on the phone and in the Mac window. It counted as sent, and the words were gone.
+- The other Mac's link breaks right after a message went in: the same words again go out under the same id and are not typed twice. A message that was refused may try again under its id (it got the old refusal for an hour). A phone page that iOS closed while it waited asks the Mac whether the message arrived (`/api/sent`).
+- Details panel: words that could not be sent went into another session's box or were lost when you had switched. They come back at their own session.
+- A Terminal.app that does not answer ends the send after 30 seconds, with the reason; it held up every later message of that session for ever. The phone gives up after 3 minutes.
+- The size shown right after a `/compact` is an estimate and no longer starts the count of useless compacts again. The transcript reader notices a file that was written anew in the same place, and old lines written again do not hide newer ones.
+- QA: `python3 qa/sc/qa-phone-kept.py`, `node qa/ctl-box.test.js`, `node qa/sc/qa-send-paths.js`, `node qa/transcript-read.test.js`, `node qa/refresh-size.test.js`.
+
 ## 2026-12-25 — Settings survive a kill and a bad edit; odd requests get a clear answer
 - Settings files (pairing token, sessions to reopen, model fallback, colours, groups, view, team, windows) are written to a second file and renamed: a kill in the middle leaves the last good one. One that cannot be read (cut, empty, wrong type) is kept as `<file>.unreadable`; before, the next save wrote the defaults over it.
 - A damaged `session-refresh.json` or `local/session-refresh.json` holds every refresh, with one alert. Before, it meant "nothing is excluded".

@@ -51,6 +51,15 @@ check('a file that was replaced or became shorter is read from the start', () =>
   fs.writeFileSync(f, line(T0 + 5, 'reply') + '\n'); assert.strictEqual(TR.lastWakeup(f).last, null);
   fs.writeFileSync(F('new'), line(T0 + 7, 'wake') + '\n' + 'x'.repeat(5000) + '\n'); fs.renameSync(F('new'), f); assert.strictEqual(TR.lastWakeup(f).at, T0 + 7);
 });
+check('old lines that are written again after newer ones do not hide the newer ones', () => {
+  const f = F('again'), big = i => line(T0 + i, 'reply', 6e3) + '\n', at = T0 + 9e6; let old = ''; for (let i = 0; i < 900; i++) old += big(i); fs.writeFileSync(f, old);
+  assert.deepStrictEqual(since(f, at, '"type":"assistant"'), []); fs.appendFileSync(f, line(at + 5, 'reply') + '\n' + old + old);
+  const got = since(f, at, '"type":"assistant"'); assert.strictEqual(got.length, 1); assert.deepStrictEqual(got, plainSince(f, at, '"type":"assistant"'));
+});
+check('a file that was written anew in the same place is read from its beginning', () => {
+  const f = F('inplace'); fs.writeFileSync(f, line(T0, 'wake') + '\n'); assert.strictEqual(TR.lastWakeup(f).at, T0); const ino = fs.statSync(f).ino;
+  let s = ''; for (let i = 0; i < 40; i++) s += line(T0 + 10 + i, 'reply', 400) + '\n'; fs.writeFileSync(f, s); assert.strictEqual(fs.statSync(f).ino, ino); fs.utimesSync(f, new Date(), new Date(Date.now() + 5000)); assert.strictEqual(TR.lastWakeup(f).last, null);
+});
 check('a file that cannot be read throws (the callers decide), and is not remembered as empty', () => {
   assert.throws(() => TR.lastWakeup(F('missing'))); assert.throws(() => TR.linesSince(F('missing'), 0, null, () => { }));
   fs.writeFileSync(F('missing'), line(T0, 'wake') + '\n'); assert.strictEqual(TR.lastWakeup(F('missing')).at, T0);

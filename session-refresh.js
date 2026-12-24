@@ -1321,7 +1321,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     if ((cf.skip || []).some(p => { try { const re = new RegExp(p, 'i'); return ALIAS.any(s.name, n => re.test(n)); } catch { return false; } })) return null;
     const capFor = (LOCAL_NOW().ctxCapFor || {})[s.name] || cfg.ctxCapFor[s.name];
     const lim = Math.min(capFor || cfg.ctxCap, s.ctxMax ? 0.6 * s.ctxMax : Infinity), loopLim = Math.min(lim, capFor || cfg.loopCap);
-    const cap = s.ctx > lim ? lim : (s.ctx > loopLim && loopInfo(s)) ? loopLim : 0; if (!cap) { if ((cfg.compactTry || {})[s.name]) { delete cfg.compactTry[s.name]; save(); } return null; }
+    const cap = s.ctx > lim ? lim : (s.ctx > loopLim && loopInfo(s)) ? loopLim : 0; if (!cap) { if ((cfg.compactTry || {})[s.name] && !s.ctxEst) { delete cfg.compactTry[s.name]; save(); } return null; }      // an estimated size after a compact proves nothing: the count of tries stays until a real call shows the size
     const lu = s.lastUseAt || (s.sinceUse != null ? now - s.sinceUse * 1000 : 0); if (!lu || now - lu < 10 * 60e3) return null;
     const gap = Math.max(1, +cf.minGapMin || 180) * 60e3; if (now - ((cfg.compactAt || {})[s.name] || 0) < gap) return null;
     let why = null;

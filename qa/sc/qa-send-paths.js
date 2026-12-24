@@ -29,17 +29,20 @@ const a = src.indexOf('// ---------------- control of sessions running in Termin
 if (a < 0 || b < a) { console.log('FAIL could not find the send block in main.js'); process.exit(1); }
 const handlers = {};
 const isTmux = bin => /(^|\/)tmux$/.test(String(bin));
+// Terminal.app: osa.says = what the script answers; 'hang' = it never does (only a time limit ends the call)
+const osa = { says: '', calls: 0 };
+const fakeOsa = (o, cb) => { osa.calls++; if (osa.says !== 'hang') return void setTimeout(() => cb(null, osa.says + '\n', ''), 20); if (o.timeout) setTimeout(() => cb(Object.assign(new Error('timed out'), { killed: true }), '', ''), 60); };
 const fakeProcess = Object.create(process); fakeProcess.env = ENV;
 const box = {
   fs, path, os, Buffer, console: V ? console : { log() { }, warn() { }, error() { } }, setTimeout, clearTimeout, process: fakeProcess, IS_WIN: false, HOME: ENV.HOME,
   execFileSync: (bin, args, o) => cp.execFileSync(bin, isTmux(bin) ? ['-L', SOCK, ...args] : args, { ...(o || {}), env: { ...((o && o.env) || ENV), TMUX: '', TMUX_PANE: '' } }),
-  execFile: (bin, args, o, cb) => cp.execFile(bin, isTmux(bin) ? ['-L', SOCK, ...args] : args, o, cb),
+  execFile: (bin, args, o, cb) => /osascript$/.test(bin) ? fakeOsa(typeof o === 'function' ? {} : o, cb || o) : cp.execFile(bin, isTmux(bin) ? ['-L', SOCK, ...args] : args, o, cb),
   ipcMain: { handle: (n, f) => { handlers[n] = f; }, on: (n, f) => { handlers[n] = f; } },
   ptys: new Map(), lastSnap: { sessions: [] },
   require: m => m === './auto-prompts' ? { log() { } } : require(m),
 };
 vm.createContext(box);
-const api = vm.runInContext(src.slice(a, b) + '\n;({ sendToSession, extSend, claudeDraft, paneChoice, newestOf: typeof newestOf === "function" ? newestOf : null })', box, { filename: 'main.js(send block)' });
+const api = vm.runInContext(src.slice(a, b) + '\n;({ sendToSession, extSend, claudeDraft, paneChoice, newestOf: typeof newestOf === "function" ? newestOf : null, sentState: typeof sentState === "function" ? sentState : null })', box, { filename: 'main.js(send block)' });
 
 // ---- fake sessions in panes of the test server
 let n = 0;
@@ -154,6 +157,15 @@ function bigText(N = 6000) {
     p = pane(); await ready(p); snap(p);
     await Promise.all([api.sendToSession(p.sid, 'ok', { human: true, id: 'a-1' }), api.sendToSession(p.sid, 'ok', { human: true, id: 'a-2' }), api.sendToSession(p.sid, 'ok', { human: true, id: 'a-2' })]);
     check('the same words under two message ids are two messages, under one id they are one', submits(p).length === 2, { got: submits(p) });
+
+    // a session in a Terminal.app tab (no pane of ours has its tty)
+    box.lastSnap = { sessions: [{ sid: 'sid-tab', name: 'Tab', pid: process.pid, tty: '/dev/ttys987', kind: 'cli', startedAt: 1 }] }; const tab = (t, id) => Promise.race([api.sendToSession('sid-tab', t, { human: true, id }), sleep(3000).then(() => 'never')]);
+    osa.says = 'notfound'; const t1 = await tab('to a tab that is gone', 't-1'); check('no terminal found: that is not sent, with the reason', t1.ok === false && t1.out === 'notfound' && /not found/.test(t1.err), t1);
+    const st1 = api.sentState ? await api.sentState('sid-tab', 't-1') : null; osa.says = ''; const n0 = osa.calls, t2 = await tab('to a tab that is gone', 't-1'), t3 = await tab('to a tab that is gone', 't-1');
+    check('a refused message tries again under its own id, and once it is in it is not sent again', t2.ok === true && t3.ok === true && osa.calls === n0 + 1, { t2, t3, calls: osa.calls - n0 });
+    const st2 = api.sentState ? await api.sentState('sid-tab', 't-1') : null, st3 = api.sentState ? await api.sentState('sid-tab', 'other') : null; check('it can be asked whether a message arrived: refused no, sent yes, unknown no', JSON.stringify([st1, st2, st3]) === JSON.stringify([{ known: false, ok: false }, { known: true, ok: true }, { known: false, ok: false }]), [st1, st2, st3]);
+    osa.says = 'hang'; const h1 = await tab('while Terminal hangs', 't-2'); osa.says = ''; const h2 = await tab('the next one', 't-3');
+    check('a Terminal that does not answer: not sent after the time limit, and the next message goes out', h1.ok === false && /did not answer/.test(h1.err) && h2.ok === true, { h1, h2 });
   } finally {
     tm('kill-server');
     try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { }

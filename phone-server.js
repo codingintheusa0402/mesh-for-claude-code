@@ -219,10 +219,11 @@ function createPhoneServer(ctx) {
       if (p === '/api/interrupt') return json(res, 200, await viewPeers.interrupt(b.sid));
       return json(res, 200, { ok: false, err: 'view-only machine: only send and stop' });
     }
+    if (p === '/api/sent') return json(res, 200, remote(b.sid) ? await peer.forward('POST', p, b).catch(() => ({})) : ctx.sentState ? await ctx.sentState(b.sid, b.id) : {});      // did the message with this id arrive? { known, ok }
     if (['/api/send', '/api/interrupt', '/api/rename'].includes(p) && remote(b.sid))
       // a send waits on the other Mac until the text is in (a draft cleared, another sender's turn): with the old 6 s limit the
       // phone said "failed" while the message still arrived, and a second tap sent it twice (2026-12-24)
-      return json(res, 200, await peer.forward('POST', p, b, undefined, p === '/api/send' ? 150000 : undefined).catch(e => ({ ok: false, err: `${peer.label()}: ${e.message}` })));
+      return json(res, 200, await peer.forward('POST', p, b, undefined, p === '/api/send' ? 150000 : undefined).catch(e => ({ ok: false, unsure: true, err: `${peer.label()}: ${e.message}` })));
     if (p.startsWith('/api/term/') && peer && peer.ownsTerm(termId(p)))
       return json(res, 200, await (b.resize ? peer.termResize(termId(p), b.resize.cols, b.resize.rows) : peer.termWrite(termId(p), String(b.data || ''))).catch(() => ({ ok: false })));
     if (p === '/api/choose') { if (remote(b.sid)) return json(res, 200, await peer.forward('POST', '/api/choose', b).catch(e => ({ ok: false, err: e.message }))); return json(res, 200, ctx.choose ? await ctx.choose(String(b.sid || ''), +b.i, b.label) : { ok: false }); }

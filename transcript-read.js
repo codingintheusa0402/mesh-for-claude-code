@@ -42,21 +42,28 @@ function startFor(file, since) {
   } finally { fs.closeSync(fd); }
   return 0;
 }
-// on(line, time) for every line written since a time that contains `needle`
+// on(line, time) for every line written since a time that contains `needle`. Where to start is found once per file and time, at the first
+// look, and kept: a transcript only grows, and old lines that are written again later (a resume, a compact) must not move the start.
+const starts = new Map();
 function linesSince(file, since, needle, on) {
-  since = +since || 0;
-  scan(file, startFor(file, since), needle, l => { const t = dateOf(l); if (t && t >= since) on(l, t); });
+  since = +since || 0; const k = file + '\0' + since, st = fs.statSync(file); let c = starts.get(k);
+  if (!c || c.ino !== st.ino || st.size < c.size) c = { ino: st.ino, start: startFor(file, since) };
+  c.size = st.size; starts.delete(k); starts.set(k, c); if (starts.size > 200) starts.delete(starts.keys().next().value);
+  scan(file, c.start, needle, l => { const t = dateOf(l); if (t && t >= since) on(l, t); });
 }
 
 // The last wake-up a session has set for itself (its /loop): { last: the tool call's input or null, at }. Remembers per file how
-// far it has read, so a look at an unchanged file costs nothing and a grown one costs its new lines.
+// far it has read, so a look at an unchanged file costs nothing and a grown one costs its new lines. The last bytes it has read are
+// compared first: a file that was written anew in the same place is read from its beginning.
 const seen = new Map(), WAKE = Buffer.from('"ScheduleWakeup"');
+const before = (file, pos) => { const b = Buffer.alloc(Math.min(256, pos)), fd = fs.openSync(file, 'r'); try { fs.readSync(fd, b, 0, b.length, pos - b.length); } finally { fs.closeSync(fd); } return b; };
 function lastWakeup(file) {
   const st = fs.statSync(file); let c = seen.get(file);
-  if (!c || c.ino !== st.ino || st.size < c.pos) c = { ino: st.ino, pos: 0, last: null, at: 0 };
+  if (!c || c.ino !== st.ino || st.size < c.pos || (c.pos && c.mtime !== st.mtimeMs && !before(file, c.pos).equals(c.tail))) c = { ino: st.ino, pos: 0, last: null, at: 0 };
   if (st.size > c.pos) c.pos = scan(file, c.pos, WAKE, l => {
     try { const j = JSON.parse(l); for (const b of j.message.content || []) if (b.type === 'tool_use' && b.name === 'ScheduleWakeup') { c.last = b.input || null; c.at = Date.parse(j.timestamp) || 0; } } catch { }
   });
+  if (c.mtime !== st.mtimeMs) { c.mtime = st.mtimeMs; c.tail = before(file, c.pos); }
   seen.delete(file); seen.set(file, c); if (seen.size > 100) seen.delete(seen.keys().next().value);
   return { last: c.last, at: c.at };
 }
