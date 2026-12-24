@@ -66,6 +66,7 @@
       "window-names.js",
       "session-alias.js",
       "model-fallback.js",
+      "pane-ready.js",
       "mesh.local.json",
       "local/**",
       "collector.js",
