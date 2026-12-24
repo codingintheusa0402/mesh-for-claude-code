@@ -2,6 +2,9 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-24 — Token report scripts
+- New plain scripts `scripts/token_report.py`, `token_limits.py`, `token_waste.py` and `token_monitor.py`: token use by session, model and sub-agent, limit status, waste detectors, and an alert-once monitor. No model calls, nothing runs inside the app. Tests: `qa/tokens/`.
+
 ## 2026-12-24 — Messages reach a session exactly once, in the right session, unchanged
 - Sending from the desktop room, the phone and automation now goes through the same checks under one lock per pane: a message is refused while a permission or pick-one question is open (before, its Enter could answer the question), two senders at the same moment no longer merge into one prompt, and a second tap or retry while the first send still runs gets the first send's answer.
 - Text that starts with `-`, `!` or `#`, or that contains a tab, arrives as text. Copy mode is left before typing. A pane that dies, or that belongs to another session by now, is reported as failed instead of sent.
