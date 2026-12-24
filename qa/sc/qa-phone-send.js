@@ -38,6 +38,8 @@ const post = (p, body) => new Promise(res => {
   const r3 = await post('/api/rename', { sid: 'local1', name: 'New name\n/exit\ttab' });
   const rn = calls.find(c => c.rename === 'local1');
   check('a name with a line break or tab is renamed as one line', r3.ok === true && rn && rn.name === 'New name /exit tab', { r3, rn });
+  const n0 = calls.length, e1 = await post('/api/send', { sid: 'local1', text: '  \n ' }), e2 = await post('/api/send', { sid: 'local1' }), e3 = await post('/api/send', { text: 'x' }), e4 = await post('/api/upload', { sid: 'local1' });
+  check('an empty or sid-less send and an empty upload are refused with a clear text and reach nothing', [e1, e2, e3, e4].every(r => r.ok === false && /empty|no session/.test(r.err)) && calls.length === n0, { e1, e2, e3, e4, n: calls.length - n0 });
   srv.setEnabled(false); try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { }
   const bad = results.filter(x => !x).length;
   console.log(`${results.length - bad} passed, ${bad} failed`);

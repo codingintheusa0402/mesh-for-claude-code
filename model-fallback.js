@@ -461,8 +461,11 @@ module.exports = function createFallback(ctx) {
       }
       if (st.startedAt && !Object.keys(st.active).length) { endEpisode(); save(); }
       if (st.startedAt && !st.alerted && now - st.startedAt > 60e3 * K) {      // one alert, after a minute to gather the sessions
-        const act = Object.values(st.active), names = Object.entries(st.active).map(([sid, a]) => a.name + (st.asked[sid] && st.asked[sid].open ? ' (still waits at a question)' : ''));
-        alert(`Model fallback ON: ${names.length} session(s) moved to ${conf.to}`, `Opus is failing (${String(act[0].reason || '').slice(0, 120)}). Switched: ${names.join(', ')}. They go back to Opus after it works for 10 min.`);
+        // a session whose /model was typed but not seen through yet (open question, or still unconfirmed) is named, not counted as moved
+        const act = Object.values(st.active), pend = sid => st.asked[sid] && !st.asked[sid].through;
+        const names = Object.entries(st.active).map(([sid, a]) => a.name + (!pend(sid) ? '' : st.asked[sid].open ? ' (still waits at a question)' : ' (not confirmed yet)'));
+        const moved = Object.keys(st.active).filter(sid => !pend(sid)).length, held = names.length - moved;
+        alert(`Model fallback ON: ${moved} session(s) moved to ${conf.to}${held ? `, ${held} not confirmed yet` : ''}`, `Opus is failing (${String(act[0].reason || '').slice(0, 120)}). Switched: ${names.join(', ')}. They go back to Opus after it works for 10 min.`);
         st.alerted = true; save();
       }
       // 2. switch back once Opus works for 10 minutes (and the status page is clear)

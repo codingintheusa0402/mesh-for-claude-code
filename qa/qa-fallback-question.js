@@ -179,6 +179,7 @@ const groups = {
     ck('giveup: three Enters, not more', a.pressed === 3, a.pressed);
     ck('giveup: one alert that says what to press', t.alerts.filter(x => /question|waits at/i.test(x) && !/^Model fallback ON/.test(x)).length === 1 && t.alerts.some(x => /Press Enter in Alpha/.test(x) && /1\. Yes, switch to Sonnet 5\.6/.test(x) && /pressed Enter 3 times/.test(x)), t.alerts);
     ck('giveup: the ON alert does not count it as moved', t.alerts.some(x => /^Model fallback ON/.test(x) && /Alpha \(still waits at a question\)/.test(x)), t.alerts);
+    ck('giveup: the ON alert title counts only sessions that really moved', t.alerts.some(x => /^Model fallback ON: 0 session\(s\) moved to \w+, 1 not confirmed yet/.test(x)) && !t.alerts.some(x => /^Model fallback ON: [1-9]\d* session\(s\) moved/.test(x)), t.alerts);
     ck('giveup: one log line for it', t.logs.filter(l => /still open after 3 tries/.test(l)).length === 1, t.logs); const n = t.logs.length;
     up(a); await run(t.fb, 900); ck('giveup: no /model into the open question, no second alert when Opus is back', a.pressed === 3 && a.typed.length === 1 && t.alerts.length === 2 && t.logs.length <= n + 1, [a.typed, t.alerts, t.logs.slice(n)]);
     opus(false); await until(t.fb, () => !t.fb.state().okSince); a.deaf = false; a.person('1'); ck('giveup: a person answers: the default is put back all the same', await until(t.fb, () => saved().model === 'claude-haiku-5' && open(t.fb) === 0, 8000) && a.typed.length === 1, [saved(), a.typed]); opus(true);

@@ -32,3 +32,4 @@ python3 qa/tokens/test_token_monitor.py # token_monitor.py: alert-once ledger (o
 test ! -f local/shipguard/test/run-tests.sh || bash local/shipguard/test/run-tests.sh # guarded ship on fakes: a failed health check rolls back source, add-ons, app bundle and running build; one ship at a time; a wait timeout leaves the ship pending; restart survivors exit codes
 python3 local/health/tests/test_mesh_health.py TestBlockedSessions # sessions.blocked: stuck selection prompt alerts once after 10 min, other projects and error phrases excluded
 test ! -f local/qa/qa-routing-nudge.js || node local/qa/qa-routing-nudge.js # routing reminder: protected sessions are never typed into, a broken pattern stops the typing
+node qa/qa-narrow-layout.js # narrow windows: header pills give way instead of being cut, the orbit help line shows on hover only, an orbit resized while away still draws one frame

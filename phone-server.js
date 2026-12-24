@@ -191,6 +191,7 @@ function createPhoneServer(ctx) {
     const b = await body(req, p === '/api/upload' ? 40e6 : 2e6);
     if (p === '/api/avatars' && ctx.avatars) return json(res, 200, { ok: true, n: ctx.avatars.merge(b.merge || {}) });   // picks pushed by the other Mac
     if (p === '/api/upload') {                                           // a file pasted/dropped into the peer's mirror of our terminal
+      if (!b.b64) return json(res, 200, { ok: false, err: 'the file is empty' });               // not a 0-byte file the session is then told about
       if (viewSid(b.sid)) return json(res, 200, { ok: false, err: 'view-only machine: files are not sent there' });
       // from the iPhone: the file belongs on the machine that runs the session / terminal it's attached to
       if ((b.sid && remote(b.sid)) || (b.term && peer && peer.ownsTerm(b.term)))
@@ -218,6 +219,7 @@ function createPhoneServer(ctx) {
     if (p.startsWith('/api/term/') && peer && peer.ownsTerm(termId(p)))
       return json(res, 200, await (b.resize ? peer.termResize(termId(p), b.resize.cols, b.resize.rows) : peer.termWrite(termId(p), String(b.data || ''))).catch(() => ({ ok: false })));
     if (p === '/api/choose') { if (remote(b.sid)) return json(res, 200, await peer.forward('POST', '/api/choose', b).catch(e => ({ ok: false, err: e.message }))); return json(res, 200, ctx.choose ? await ctx.choose(String(b.sid || ''), +b.i, b.label) : { ok: false }); }
+    if (p === '/api/send' && (!String(b.sid || '') || !String(b.text || '').trim())) return json(res, 200, { ok: false, err: b.sid ? 'nothing to send: the message is empty' : 'no session given' });   // an empty send pressed Enter in the session
     if (p === '/api/send') return json(res, 200, await ctx.sendToSession(b.sid, String(b.text || ''), { now: !!b.now, human: true, id: b.id ? String(b.id) : undefined }));
     if (p === '/api/interrupt') return json(res, 200, await ctx.interruptSession(b.sid));
     if (p === '/api/resume') {

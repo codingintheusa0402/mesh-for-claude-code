@@ -3,6 +3,7 @@ dist/
 dist-install/
 _game_backup/
 .DS_Store
+__pycache__/
 dist-pkg/
 dist-win/
 assets/probe/ref/

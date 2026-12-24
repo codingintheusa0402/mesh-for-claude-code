@@ -209,6 +209,7 @@ class Mesh {
   resize() {
     const r = this.c.getBoundingClientRect(), d = this.dpr();
     this.w = r.width; this.h = r.height;
+    if (this.offscreen) this.dirty = true;                          // resized while nobody looks (away): draw one frame, else the canvas stays black
     this.c.width = Math.max(1, r.width * d); this.c.height = Math.max(1, r.height * d);
     this.ctx.setTransform(d, 0, 0, d, 0, 0);
     this.hub.x = this.w / 2; this.hub.y = this.motherY();
@@ -266,7 +267,7 @@ class Mesh {
   // so the star turns smoothly; it used to be 30 idle / 60 interacting);
   // nothing at all while the window is hidden/minimised or the mesh is off-screen (Grid view).
   frame(now) {
-    if (document.hidden || this.offscreen || this.paused || document.body.dataset.view === 'grid' || !this.w) {
+    if (document.hidden || (this.offscreen && !this.dirty) || this.paused || document.body.dataset.view === 'grid' || !this.w) {
       // not drawing: the HTML overlays (probe speech bubble + menu, the black hole's Undo pill) go too
       if (this.sayEl && this.sayEl.style.display !== 'none') { this.sayEl.style.display = 'none'; this.sayHover = false; }
       if (this.pmEl && this.probeMenuClose) this.probeMenuClose();
@@ -274,6 +275,7 @@ class Mesh {
       this.sizeTip = null;
       this.last = this.lastPx = 0; setTimeout(() => requestAnimationFrame(t => this.frame(t)), 250); return;
     }
+    if (this.dirty) { this.dirty = false; this.drawOne = true; }
     { const P = this.probe, moving = now < (this.wakeUntil || 0) || now - (this.lastInput || 0) < 3000 || this.sysVel || this.spinDrag || this.drag || this.objDrag || this.probeGrab || this.pan || this.cine
         || (P && (P.held || P.fall || P.grav)) || this.bhArmT || this.sizeTip || [...this.nodes.values()].some(n => n.eaten && !n.eaten.done);
       if (!moving && !this.drawOne) {
