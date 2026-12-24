@@ -201,6 +201,7 @@ body.chat-theme .cr-input { flex: none; position: relative; background: var(--ct
 body.chat-theme .cr-tarow { display: flex; align-items: flex-start; gap: 10px; }
 body.chat-theme .cr-input textarea { display: block; flex: 1; min-width: 0; resize: none; border: 0; background: transparent; color: var(--ct-text); font: 14.5px/1.45 var(--ct-font); padding: 4px 0; min-height: 44px; max-height: 140px; outline: none; }
 body.chat-theme .cr-input textarea::placeholder { color: #b0b0b0; }
+body[data-view="grid"].chat-theme .chatroom .cr-bar { display: none; }
 body.chat-theme .cr-bar { display: flex; align-items: center; gap: 4px; margin: 4px 0 0 -6px; }
 body.chat-theme .cr-ib { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; cursor: pointer; color: #6d6d6d; }
 body.chat-theme .cr-ib:hover { background: #f2f2f2; color: #333; }

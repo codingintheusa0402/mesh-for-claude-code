@@ -577,6 +577,11 @@
     R.el.querySelector('.cr-sub').innerHTML = `${SVG.person}<span>${2 + (s.subagents || 0)}</span>${s.model ? `<span class="cr-model">${esc(String(s.model).replace('claude-', ''))}</span>` : ''}${s.hostLabel ? `<span class="cr-model">${esc(s.hostLabel)}</span>` : ''}`;
     R.back.querySelector('span').textContent = NAME;
   }
+  // a room goes away with its terminal, and a refresh opens a new terminal for the session: what stood in the box, and what
+  // could not be sent, waits here for the session's next room
+  const left = new Map();      // session → { text, att }
+  const leave = R => { const text = [...R.pending.filter(p => p.failed).map(p => p.text || p.x), R.ta.value].filter(x => x && x.trim()).join('\n'); if (R.who && (text || R.att.length)) left.set(R.who, { text, att: R.att }); };
+  const takeLeft = R => { const w = left.get(R.who); left.delete(R.who); R.ta.value = [w.text, R.ta.value].filter(Boolean).join('\n'); R.att.push(...w.att); drawAtts(R); R.grow(); };
   function syncRooms() {
     if (typeof terms === 'undefined') return;
     for (const [id, t] of terms) {
@@ -585,12 +590,13 @@
       if (!on) { if (R) apply(R); continue; }
       if (!s) { if (R) { R.sid = null; apply(R); } continue; }
       if (!R || !R.el.isConnected) { R = makeRoom(id, t); rooms.set(id, R); }
-      if (R.sid !== s.sid) { R.sid = s.sid; R.stick = true; R.keys = ''; R.items = []; R.pending = []; R.first = true; R.headKey = ''; R.msgs.innerHTML = ''; }
+      if (R.sid !== s.sid) { R.sid = s.sid; R.stick = true; R.keys = ''; R.items = []; R.pending = R.pending.filter(p => p.failed); R.first = true; R.headKey = ''; R.msgs.innerHTML = ''; }
+      R.who = (s.onPeer ? 'peer ' : '') + s.name.replace(/ \(duplicate\)$/, ''); if (left.has(R.who)) takeLeft(R);
       apply(R); head(R, s);
       const visible = roomShown(R) && !t.tabHidden && !document.hidden && (document.body.dataset.view === 'grid' || t.el.classList.contains('on'));
       if (visible) { refresh(R); draw(R, false); if (R.stick && !R.atBottom()) R.scroll.scrollTop = R.scroll.scrollHeight; if ((DETACHED || id === activeTerm) && document.hasFocus()) markSeen(s); }
     }
-    for (const [id, R] of rooms) if (!terms.has(id)) { R.el.remove(); R.back.remove(); rooms.delete(id); }
+    for (const [id, R] of rooms) if (!terms.has(id)) { leave(R); R.el.remove(); R.back.remove(); rooms.delete(id); }
   }
   function markSeen(s) { const t = lastT(s); if (!seenAt[s.sid] || seenAt[s.sid] < t) { seenAt[s.sid] = t; LS.set('chat.seen', seenAt); } }
   // clicks inside a room's messages: "See more" and folded tool runs

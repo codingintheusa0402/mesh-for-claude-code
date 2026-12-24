@@ -456,10 +456,10 @@ function renderHeader() {
     <span class="sub">${Math.round(m.tps)} tok/s · ${fmtTok(m.liveTokHr)}/h</span></div>`).join('');
   const c = k => snap.sessions.filter(s => s.health === k).length;
   const errs = snap.sessions.reduce((a, s) => a + s.errors1h, 0);
-  $('#health').innerHTML = `<span class="hpill cnt">working <i>${c('working')}</i></span>
+  $('#health').innerHTML = `${c('working') ? `<span class="hpill cnt">working <i>${c('working')}</i></span>` : ''}
     <span class="hpill cnt">idle <i>${c('idle')}</i></span>
     ${c('waiting') + c('quiet') ? `<span class="hpill cnt" style="border-color:#6b5a1a">attention <i>${c('waiting') + c('quiet')}</i></span>` : ''}
-    <span class="hpill cnt" ${errs ? 'style="border-color:#6b2a2a"' : ''}>API errors 1h <i>${errs}</i></span>
+    ${errs ? `<span class="hpill cnt" style="border-color:#6b2a2a">API errors 1h <i>${errs}</i></span>` : ''}
     ${snap.peer && snap.peer.online && snap.peer.build && snap.build && snap.peer.build !== snap.build
       ? `<span class="hpill ver" style="border-color:#6b5a1a" title="This Mac runs build ${esc(snap.build)}, ${esc(snap.peer.label)} runs ${esc(snap.peer.build)}. Install the same ${esc(APP_NAME)} on both and restart it.">versions differ</span>` : ''}
     ${leftPills(snap.usage)}${memPill(snap.peer ? 'This Mac' : 'RAM', snap.mem)}${snap.peer && snap.peer.mem ? memPill(snap.peer.label, snap.peer.mem) : ''}`;

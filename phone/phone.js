@@ -72,7 +72,7 @@ function renderVnc(snap) {
 let dispSt = null, dispBusy = false;
 function dispBtn() { return [...document.querySelectorAll('#vnc .vbtn')].find(b => !/book/i.test(b.getAttribute('aria-label') || '')); }
 function paintDisp() {
-  const b = dispBtn(); if (!b || !dispSt || dispSt.err === 'no display configured') return;
+  const b = dispBtn(); if (!b || !dispSt || dispSt.err === 'no display configured' || (dispSt.asleep == null && !dispBusy)) return;      // state unknown: no pill that only says "?"
   const on = dispSt.asleep == null ? null : !dispSt.asleep;
   b.classList.toggle('dispOn', on === true); b.classList.toggle('dispOff', on === false); b.classList.toggle('dispWarn', !!dispSt.warning);
   const el = $('#disp'); if (!el) return;
