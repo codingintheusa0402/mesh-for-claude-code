@@ -97,6 +97,8 @@
       "codemap-preload.js",
       "hermes-sessions.js",
       "session-refresh.js",
+      "refresh-guard.js",
+      "launch-flags.js",
       "lineage.js",
       "calendar.js",
       "usage-core.js",

@@ -19,6 +19,15 @@
   ],
   "windowNames": { "main:my-monitor": "My Monitor" },
   "aliases": { "New Name": ["Old Name"] },
+  "protect": {
+    "My important session": {
+      "locks": ["~/my-project/*.lock"],
+      "procs": ["release\\.py"],
+      "tasks": { "file": "~/my-project/TASKS.json", "list": "tasks", "field": "status", "values": ["in_progress"], "optional": true },
+      "quietMin": 30,
+      "reminders": true
+    }
+  },
   "usageFlagsFile": "~/path/to/model_flags.json",
   "chatThemeName": "Chat",
   "sunSession": ""

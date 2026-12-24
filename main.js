@@ -280,11 +280,17 @@ ipcMain.handle('pty:spawn', async (_e, opts) => {
       else if (!/--remote-control\b|(^|\s)--rc\b/.test(flags)) flags = '--remote-control ' + flags;
       flags = flags.trim();
       // per-session extra flags (local/session-refresh.json launchArgs, same list the refresh uses), e.g. no MCP servers
+      // and its model (2026-12-24): a restore ("--resume <id>") added no --model, so the session came back on the model its
+      // conversation used last, not the one set for it (launch-flags.js; nothing set = started exactly as before)
       if (!ollamaModel) try {
-        const la = JSON.parse(fs.readFileSync(path.join(__dirname, 'local', 'session-refresh.json'), 'utf8')).launchArgs || {};
-        const nm = (/(?:^|\s)(?:-n|--name|--remote-control)\s+'([^']+)'/.exec(flags) || [])[1] || opts.name || opts.title;
-        const xa = String(la[nm] || '').trim();
-        if (xa && /^[\w\s.:/~=,@+-]+$/.test(xa) && !flags.includes(xa)) flags += ' ' + xa;
+        const LF = require('./launch-flags'), nm = LF.nameIn(flags, opts.name || opts.title);
+        const lf = refresher ? refresher.launchFor(nm) : LF.fromFile(path.join(__dirname, 'local', 'session-refresh.json'), nm, path.join(app.getPath('userData'), 'session-refresh.json'));
+        // a restore of a session with no model set and no fallback: the model its conversation used last (a model picked by
+        // hand inside the session survives the restart); with one set or a fallback in force, that one
+        const rsid = (/--resume\s+([\w-]{8,})/.exec(flags) || [])[1];
+        const model = rsid ? LF.restoreModel(lf, core.findTranscript(rsid)) : lf.model;
+        if (rsid && model && !lf.model) console.log(`[restore] ${nm}: --model ${model} (the model its conversation used last; none set for it)`);
+        flags = LF.sessionFlags(flags, { model, extra: lf.args });
       } catch { }
       // optional local hook (local/session-rules.js): extra launch flags for this session; absent or failing = no change
       if (!ollamaModel) try {
@@ -1547,7 +1553,7 @@ function initPhone() {
     hermesNew: o => spawnHermes(o || {}),
     switches: { get: hop => switches.get(hop), set: (id, on, from, hop) => switches.set(id, on, from, hop), setInterval: (id, sec, from, hop) => switches.setInterval(id, sec, from, hop), setSchedule: (id, sc, from, hop) => switches.setSchedule(id, sc, from, hop), setVacation: (id, v, from, hop) => switches.setVacation(id, v, from, hop) },
     display: { get: hop => display ? display.get(hop) : { ok: false, err: 'not ready' }, set: (on, force, hop, from) => display ? display.set(on, force, hop, from) : { ok: false, err: 'not ready' } },
-    refresh: { get: () => refresher.settings(), set: p => refresher.set(p || {}), now: sid => refresher.now(sid), rehearse: sid => refresher.rehearse(sid), inventory: () => refresher.inventory(), unpark: n => refresher.unpark(n) },
+    refresh: { get: () => refresher.settings(), set: p => refresher.set(p || {}), now: (sid, o) => refresher.now(sid, o), rehearse: sid => refresher.rehearse(sid), inventory: () => refresher.inventory(), unpark: n => refresher.unpark(n) },
     // a session moved here from the other Mac: open it in a fresh in-app terminal (not a select of its mirror)
     handoffStart: b => { if (!win) return { ok: false, err: APP_NAME + ' window is not open' }; win.webContents.send('handoff:start', { sid: String(b.sid || ''), cwd: handoff.fromTilde(String(b.cwd || '~')), name: String(b.name || '') }); return { ok: true }; },
     rename: async (sid, name) => {
@@ -1910,6 +1916,7 @@ function initRefresh() {
   refresher = require('./session-refresh').createRefresh({
     userData: app.getPath('userData'), getSnap: () => lastSnap, panes, hermes, spawnHermes, sendToSession, loginShell, hermesDraft, paneAgent,
     tmux: args => { try { return execFileSync(TMUX, args, { timeout: 8000, env: TMUX_ENV }).toString(); } catch { return null; } },
+    protect: () => { if (MESH.settingsError) throw new Error(MESH.settingsError); return MESH.protect || {}; },        // protected sessions (mesh.local.json "protect"; refresh-guard.js); a settings file that cannot be used holds every refresh
     findTranscript: sid => core.findTranscript(sid), sql: require('./hermes-sessions').sql, quietFor: () => updater.quietFor(), quietWhy: () => updater.quietWhy(), alert: alertOwner,
     claudeBin: () => core.resolveClaude(),
     report: text => { const to = (require('./mesh-name').refreshReportTo || APP_NAME); const g = newestOf((lastSnap && lastSnap.sessions) || [], x => aliases.same(x.name, to) && !x.onPeer); if (!g) return console.warn('[report] no live session named ' + to + ': report not delivered'); sendToSession(g.sid, text).then(r => { if (r && r.ok === false) console.warn('[report] not delivered to ' + to + ': ' + r.err); }); },   // results the owner asked to hear about go to the session named like the app (or refreshReportTo)
@@ -1941,7 +1948,7 @@ ipcMain.handle('sw:set', async (_e, id, on) => {
   return switches.set(id, !!on, USAGE_MACHINE);
 });
 ipcMain.handle('refresh:get', async (_e, onPeer) => onPeer ? (peerLink ? peerLink.forward('GET', '/api/refresh').catch(e => ({ err: e.message })) : null) : refresher.settings());
-ipcMain.handle('refresh:set', async (_e, p, onPeer) => onPeer ? peerLink.forward('POST', '/api/refresh', p, undefined, p && p.unpark ? 5 * 60e3 : undefined).catch(e => ({ err: e.message })) : p && p.unpark ? refresher.unpark(String(p.unpark)) : refresher.set(p || {}));
+ipcMain.handle('refresh:set', async (_e, p, onPeer) => onPeer ? peerLink.forward('POST', '/api/refresh', p, undefined, p && p.unpark ? 45 * 60e3 : undefined).catch(e => ({ err: e.message })) : p && p.unpark ? refresher.unpark(String(p.unpark)) : refresher.set(p || {}));
 // the token board's model picker: a session's model, from its next refresh (on the Mac it runs on)
 ipcMain.handle('usage:model', async (_e, name, model) => { const here = ((lastSnap && lastSnap.sessions) || []).some(s => aliases.same(s.name, name) && !s.onPeer);
   if (!here && peerLink && peerLink.online() && ((lastSnap && lastSnap.sessions) || []).some(s => aliases.same(s.name, name) && s.onPeer)) return peerLink.forward('POST', '/api/refresh', { session: name, model }).catch(e => ({ err: e.message }));

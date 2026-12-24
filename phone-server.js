@@ -245,7 +245,9 @@ function createPhoneServer(ctx) {
       if (b.rehearse) return json(res, 200, await ctx.refresh.rehearse(String(b.sid || '')));
       if (b.inventory) return json(res, 200, ctx.refresh.inventory());
       if (b.unpark) return json(res, 200, await ctx.refresh.unpark(String(b.unpark)));
-      return json(res, 200, b.now ? await ctx.refresh.now(String(b.sid || ''), { owner: b.owner === true }) : ctx.refresh.set(b));
+      // owner: only the other Mac's window click, forwarded by peer.js with its X-Mesh-Peer header; the phone page has no such
+      // action, so anything else is dropped as before (a script or the phone cannot pass the owner's working-hours override)
+      return json(res, 200, b.now ? await ctx.refresh.now(String(b.sid || ''), { owner: b.owner === true && req.headers['x-mesh-peer'] === 'window' }) : ctx.refresh.set(b));
     }
     if (p === '/api/codemap' && ctx.codemap) return json(res, 200, await ctx.codemap.op(String(b.sid || ''), String(b.op || '')));
     if (p === '/api/orchestrator' && ctx.orchestrator) return json(res, 200, ctx.orchestrator.set(String(b.cwd || ''), String(b.orchestrator || '')));

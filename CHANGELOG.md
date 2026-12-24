@@ -2,6 +2,18 @@
 
 Newest first. Older changes are in the git log.
 
+## 2026-12-25 — Protected sessions: a refresh never interrupts, stops or doubles them
+- New setting `protect` in `mesh.local.json`, per session name, for a session that must never stop and never run twice. While it is busy, Mesh does not refresh, park or compact it and types nothing into it: not at night, not at the context cap, not for a request file, not with "Refresh now". Busy means: in a turn, at a question, a background shell, sub-agents, child jobs, recent activity, and by setting a lock file, a running process, an open task, reminders set inside it, or a check script of your own. What cannot be read counts as busy.
+- The old session stays until the new one has proved itself: a fresh and complete handoff, correct answers about it, a last look at the signals, the go-ahead, and a first real turn that ends without an error. Before, the old one was closed right after the go-ahead. A question on the screen or a tool that hangs is no proof.
+- When a refresh fails, the old session stays and the new one is closed, but never the last copy, never in the middle of a turn, and never while a job runs that it may have started. When it is not clear which copy is right, both stay, nothing more is tried, and one alert says so. There is also one alert when no copy is left, when the new one is the only one, when the old one stays open next to the new one, and when a closed new one had already used its tools.
+- One look at the session list can miss a live session. It counts as ended only after 30 seconds without it and when its process is gone.
+- A restart of the app in the middle of a refresh is settled by the same rules, after both sessions are back. The journal of a refresh can no longer be left half written, one that cannot be read is reported, and the session's `/loop` starts again in the new session once, after the old one is closed, never in both.
+- A parked protected session comes back only after it answered the questions about its handoff. If the real one is back meanwhile, or the app restarts in between, no second copy stays.
+- Settings that are wrong or cannot be read hold the refresh and are named in one alert. They never mean "nothing is protected".
+- For every session: after three failed tries in a row the automatic ones stop, with the reasons in `REFRESH-STOPPED.md` next to the handoff and one alert. A terminal left in tmux scroll mode is taken out of it first. Two refreshes can no longer start at the same moment. "Refresh now" is no longer greyed out only because the check script was not asked in the last minute: it is asked when you press it.
+- Sessions without `protect` are refreshed as before (`"proveFor": "all"` in `local/session-refresh.json` gives every session the new hand-over).
+- QA (a fake world: no app, no tmux, no model): `node qa/refresh-flow.test.js`, `node qa/refreshfix.test.js`, `node qa/refreshfix2.test.js`, `node qa/rereview.test.js`, `node qa/qa-protect-alias.js`, and `node qa/rereview-prop.js [runs] [seed]`, which lets one to three things go wrong at random moments of a refresh and checks that the last copy is never closed, nothing is closed in the middle of a turn, and nothing ends in silence. See README, "Protected sessions".
+
 ## 2026-12-24 — Token report scripts
 - New plain scripts `scripts/token_report.py`, `token_limits.py`, `token_waste.py` and `token_monitor.py`: token use by session, model and sub-agent, limit status, waste detectors, and an alert-once monitor. No model calls, nothing runs inside the app. Tests: `qa/tokens/`.
 

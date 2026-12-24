@@ -26,12 +26,27 @@
 // context trigger refreshes despite running jobs: they are listed in the handoff, taken over by the new session, never killed,
 // and the old session stays open until they finish. Sub-sessions (s.parent) go after their parent. Settings <userData>/session-refresh.json,
 // log ~/.mesh/session-refresh.log (local/session-refresh.json can move it).
+// Guards (2026-12-24):
+//   Protected sessions (mesh.local.json "protect", refresh-guard.js): never refreshed, parked or compacted while one of their
+//     signals is on (in a turn, child jobs, a lock file, a matching process, a task in progress, recent activity, an own check).
+//     Held = nothing is sent, one log line a day per reason, next look at the normal pace.
+//   Hand-over (proveFor, local/session-refresh.json: "protected" = default, or "all"): for a protected session the old session
+//     stays alive and untouched until the new one has passed verification AND completed a first real turn; if the new one
+//     fails, it is closed only when the old one is alive, idle and still the same process, and never in the middle of a turn;
+//     otherwise both are kept and one alert goes out. Mesh never closes both. Every other session is handed over exactly as
+//     before (go-ahead, loop re-armed 20 s later, old session closed at once). A stale handoff (the old session did something after
+//     writing it, or the file changed after it was loaded) stops the hand-over. A resume from park is verified the same way.
+//   No endless retries: after 3 failed attempts in a row the automatic tries stop, with one explanation
+//     (<handoffs>/<name>/REFRESH-STOPPED.md) and one alert, until the cause is gone or someone clears it.
+//   Alerts: one JSON line each in the alerts file (next to the log), plus the app's alert path (not for a protected session
+//     unless its settings say so).
 const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto'), http = require('http');
 const { execFile, execFileSync } = require('child_process');
 const LINEAGE = require('./lineage');
 const ALIAS = require('./session-alias');   // one session, several names: a renamed session keeps its settings, handoff folder and lineage
 
 const HOME = os.homedir();
+const GUARD = require('./refresh-guard');   // protected sessions: the signals that say "do not replace it now"
 // a team's own settings (gitignored): paths, per-session defaults, extra handoff/verification rules for named projects
 let LOCAL = {}; try { LOCAL = JSON.parse(fs.readFileSync(path.join(__dirname, 'local', 'session-refresh.json'), 'utf8')); } catch { }
 const tilde = p => String(p).replace(/^~(?=\/|$)/, HOME);
@@ -39,6 +54,12 @@ const LOG = tilde(process.env.MESH_REFRESH_LOG || LOCAL.log || '~/.mesh/session-
 const ARCHIVE = tilde(LOCAL.archive || '~/.mesh/session-archive');
 const FALLBACK = tilde(process.env.MESH_HANDOFFS || LOCAL.handoffs || '~/.mesh/handoffs');
 const ARCHIVE_DAYS = 7, RETRY = 30 * 60e3;
+// Alerts file (2026-12-24): every refresh alert is also appended here as one JSON line { at, session, kind, title, body },
+// so a plain script (a health check, a weekly report) can pick them up without the app.
+const ALERTS = tilde(process.env.MESH_REFRESH_ALERTS || LOCAL.alerts || path.join(path.dirname(LOG), 'session-refresh-alerts.jsonl'));
+const MAX_FAILS = Math.max(1, +LOCAL.maxFails || 3);   // failed attempts in a row before the automatic tries stop
+const OK_MODEL = /^(opus|sonnet|haiku|fable|claude-[\w.-]+)$/;
+const sha = t => crypto.createHash('sha1').update(String(t)).digest('hex').slice(0, 16);
 // Request files (2026-12-09): a session (or its watchdog) asks for its own refresh by writing ~/.mesh/refresh-requests/<session name>;
 // the first line is the reason. Same safety as nightly (never while it works, runs sub-agents, background tasks or child jobs,
 // retried every 30 min), not held by working hours; the file is deleted after a successful refresh.
@@ -80,7 +101,7 @@ const TEMPLATE = `# HANDOFF: <session name>  (updated <date time>)
 // "cwd" (the new generation starts in this folder, so its project CLAUDE.md loads), "verifyFiles" (3 verification questions are
 // written from these files; on a miss the session is told to re-read them, then the refresh fails and the owner is alerted).
 // re-read on every use (2026-11-25), so prompt edits apply without a restart
-const NAME_MAPS = ['sessions', 'model', 'ctxCapFor', 'launchArgs', 'timeFor', 'last', 'tok', 'parked', 'idleSkip', 'flushSkip', 'busyLogged', 'compactAt', 'floorWarned'];   // { session name: value } settings and state
+const NAME_MAPS = ['sessions', 'model', 'ctxCapFor', 'launchArgs', 'timeFor', 'last', 'tok', 'parked', 'idleSkip', 'flushSkip', 'busyLogged', 'compactAt', 'floorWarned', 'bothKept', 'unparkFails'];   // { session name: value } settings and state
 const LOCAL_NOW = () => { try { const L = JSON.parse(fs.readFileSync(path.join(__dirname, 'local', 'session-refresh.json'), 'utf8')); ALIAS.rekey(L, NAME_MAPS); return L; } catch { return LOCAL; } };
 // Working hours (2026-11-27): local/session-refresh.json "busyHours": [{ "match": "^Name", "schedule": "~/path/mode.json" | { ... },
 // "note": ["cmd", "arg", "{text}"] }]. schedule = { enabled, start "HH:MM", end "HH:MM", days [Mon=0..Sun=6], tz } (a file path
@@ -176,6 +197,7 @@ function createRefresh(ctx) {
   // ctx: userData, getSnap, panes, hermes, spawnHermes, sendToSession, tmux(args)->string|null, loginShell, findTranscript,
   //      sql(query), remap(oldSid, newSid), alert(title, step), quietFor(), claudeBin(), report(text) (to the app's own session)
   const FILE = path.join(ctx.userData, 'session-refresh.json');
+  const sleep = ctx.sleep || (ms => new Promise(r => setTimeout(r, ms)));   // QA harness: a fake clock
   rcState.find = ctx.findTranscript;
   let cfg = { enabled: false, time: '04:00', sessions: { ...(LOCAL.sessions || {}) }, notBefore: { ...(LOCAL.notBefore || {}) },
     reportOn: LOCAL.reportOn || [], last: {}, alias: {}, prev: {}, tok: {}, tried: {},
@@ -186,7 +208,7 @@ function createRefresh(ctx) {
   let aliasVer = ALIAS.version(); ALIAS.rekey(cfg, NAME_MAPS);   // a renamed session (session-alias.js) keeps what was stored under its older name
   // launchArgs[name] (2026-11-25): extra claude flags for one session on every refresh/unpark, e.g. "--strict-mcp-config --mcp-config ~/x.json"
   // (no MCP servers, claude.ai connectors included). Only plain flags and paths: anything with quotes or shell characters is ignored.
-  const xargs = name => { const a = String({ ...(cfg.launchArgs || {}), ...(LOCAL_NOW().launchArgs || {}) }[name] || '').trim(); return a && /^[\w\s.:/~=,@+-]+$/.test(a) ? ' ' + a : ''; };
+  const xargs = name => { const a = String(ALIAS.pick({ ...(cfg.launchArgs || {}), ...(LOCAL_NOW().launchArgs || {}) }, name) || '').trim(); return a && /^[\w\s.:/~=,@+-]+$/.test(a) ? ' ' + a : ''; };
   // optional local hook (local/session-rules.js): extra launch flags for a session; absent or failing = ''
   const hookArgs = name => { try { const h = String(require('./local/session-rules.js').launchArgs({ name }) || '').trim(); return h && /^(--[\w-]+( '[^']*'| [\w.:/~=,@+-]+)?\s*)+$/.test(h) ? ' ' + h : ''; } catch { return ''; } };
   const MACHINE = os.hostname().split('.')[0];
@@ -197,8 +219,118 @@ function createRefresh(ctx) {
   // crash safety (2026-11-08): every step of a running refresh is journaled; after a crash/restart the run is rolled back
   // (before "continue": the new session is closed, the old one kept) or finished (after it: move + close the old one)
   const JOURNAL = path.join(ctx.userData, 'refresh-journal.json');
-  const journal = o => { try { o ? fs.writeFileSync(JOURNAL, JSON.stringify({ ...o, at: Date.now() })) : fs.unlinkSync(JOURNAL); } catch { } };
+  // Written to a second file, flushed and renamed, so a restart in the middle of it leaves the last good one. true = it is saved.
+  const journal = o => { try { if (!o) { fs.unlinkSync(JOURNAL); return true; }
+    fs.writeFileSync(JOURNAL + '.new', JSON.stringify({ ...o, at: Date.now() }), { flush: true }); fs.renameSync(JOURNAL + '.new', JOURNAL); return true; } catch { return false; } };
   const log = msg => { try { fs.mkdirSync(path.dirname(LOG), { recursive: true }); fs.appendFileSync(LOG, `${new Date().toLocaleString('sv-SE')} ${msg}\n`); } catch { } };
+  // ---------------- protected sessions, alerts, and the stop after repeated failures (2026-12-24) ----------------
+  // Protected sessions (refresh-guard.js; ctx.protect() gives the "protect" map of mesh.local.json, keyed by session name).
+  // protectOf is the ONE place a session name is looked up in that map. Either name of a renamed session (session-alias.js) finds it.
+  // Settings that cannot be read are not "nothing is protected": the last good copy counts, and without one (null) every
+  // session is held and one alert says so.
+  let protGood = null, protErr = '';
+  const protMap = () => {
+    try { const m = (ctx.protect && ctx.protect()) || {}; if (typeof m !== 'object' || Array.isArray(m)) throw new Error('"protect" must be a map { "session name": { settings } }'); protGood = m; protErr = ''; }
+    catch (e) { const w = String(e && e.message || e).slice(0, 160);
+      if (w !== protErr) { protErr = w; log('WARN  the protect settings cannot be read (' + w + '); ' + (protGood ? 'the last good copy is used' : 'every refresh is held until they can be read'));
+        if (!protGood) tell('Mesh', 'config', 'Session refresh is held: settings cannot be read', 'It is not known which sessions are protected, so no session is refreshed until this is fixed: ' + w); } }
+    return protGood;
+  };
+  const protectOf = name => { try { const m = protMap(); if (!m) return { unreadable: protErr }; const k = name && ALIAS.keyOf(m, name);
+    return k && Object.prototype.hasOwnProperty.call(m, k) && m[k] && m[k].enabled !== false ? m[k] : null; } catch (e) { return { unreadable: String(e && e.message || e).slice(0, 160) }; } };
+  // proveFor (2026-12-24): which sessions get the "prove before close" hand-over and the verified resume from park
+  const proves = name => LOCAL_NOW().proveFor === 'all' || !!protectOf(name);
+  // null = clear, else { signals, why, long, deaf }. phase 'handover': the handoff turn of the refresh itself is not "activity";
+  // phase 'show': for the settings window.
+  function guardWhy(s, phase) {
+    const p = protectOf(s.name); if (!p) return null;
+    let at = s.lastUseAt || 0; try { const f = s.kind !== 'hermes' && ctx.findTranscript(s.sid); if (f) at = Math.max(at, fs.statSync(f).mtimeMs); } catch { }
+    const h = GUARD.held(p, s, { now: Date.now(), jobs: p.jobs === false ? [] : jobsOf(s), background: p.jobs === false ? '' : backgroundOf(s), activityAt: at, phase,
+      ps: () => { const r = psRows(); return r && r.map(x => x.cmd); } });
+    // a second session with its name (both copies kept after a failed hand-over, or a duplicate from elsewhere): a refresh would make a third
+    const twin = phase !== 'handover' && local().find(x => x.name === s.name && x.sid !== s.sid && !x.auto && !x.headless);
+    if (twin) h.push({ signal: 'twin', why: `a second session named ${s.name} is open (${twin.sid.slice(0, 13)})`, long: `Two sessions named ${s.name} are open: keep the one with the current work and close the other when it is idle` });
+    const bad = (h.find(x => x.config) || {}).config;
+    if (bad && !p.unreadable) { const k = sha(bad.join('|')), all = cfg.cfgWarned || (cfg.cfgWarned = {});      // (unreadable: protMap has said it once for all sessions)
+      if (all[s.name] !== k) { all[s.name] = k; save(); log(`CONFIG ${s.name}: its protect settings are wrong, so it is held: ${bad.join('; ')}`);
+        tell(s.name, 'config', `Protect settings wrong: ${s.name}`, `Its refresh is held until they are fixed (mesh.local.json "protect"): ${bad.join('; ')}`); } }
+    return h.length ? { signals: h.map(x => x.signal).join(','), why: 'protected: ' + h.map(x => x.why).join('; '), long: (h.find(x => x.long) || {}).long || '', deaf: !bad && h.some(x => x.deaf) } : null;
+  }
+  // the same, after its own busy check has answered (run in the background, at most 5 s; never synchronous). It looks at the
+  // session as it is NOW, not as it was when the caller got it, and under the name the caller knows: a window that is renamed
+  // in the middle of a refresh stays protected.
+  async function guardNow(s, phase) {
+    const p = protectOf(s.name); if (!p) return null;
+    if (p.probe) { try { await GUARD.probeNow(p.probe); } catch { } }
+    return guardWhy({ ...(live(s.sid) || s), name: s.name }, phase);
+  }
+  const retryMinOf = name => Math.max(1, +(protectOf(name) || {}).retryMin || RETRY / 60e3);
+  const proveMsOf = name => Math.max(1, +(protectOf(name) || {}).proveMin || +LOCAL_NOW().proveMin || 20) * 60e3;
+  function heldLog(s, g, why) {                     // a held protected session: one log line per day and reason, nothing else
+    const day = dayKey(), all = cfg.heldLog || (cfg.heldLog = {}), e = all[s.sid] && all[s.sid].day === day ? all[s.sid] : (all[s.sid] = { day, seen: [] });
+    if (!e.seen.includes(g.signals)) { e.seen.push(g.signals); save();
+      log(`HOLD  ${s.name}: ${g.why} (${why}); nothing was sent to it; next look in ${retryMinOf(s.name)} min (this line is written once a day per reason)`); }
+    // what would hold the session for good is said: once a day a task "in progress" for very long or a second copy, and once a
+    // check that gave no answer three looks in a row
+    if (g.long && !e.long) { e.long = g.long; save(); tell(s.name, 'held', `Session refresh waits: ${s.name}`, `${g.long}. Until then its refresh keeps waiting (${g.why}).`); }
+    const deaf = cfg.deaf || (cfg.deaf = {}); if (!g.deaf) delete deaf[s.name];
+    else if ((deaf[s.name] = (deaf[s.name] || 0) + 1) === 3) { save(); tell(s.name, 'config', `Session refresh waits: a check of ${s.name} gives no answer`, `Three looks in a row: ${g.why}. Its refresh is held until the check answers again.`); }
+  }
+  // launch flags that are set for a session but not usable (they are dropped: only plain flags and paths are allowed)
+  const argsBad = name => { const a = String({ ...(cfg.launchArgs || {}), ...(LOCAL_NOW().launchArgs || {}) }[name] || '').trim(); return a && !/^[\w\s.:/~=,@+-]+$/.test(a) ? a : ''; };
+  // the model and extra flags a session of this name is started with: a fallback model while one is in force, else the model
+  // set for it (null = none set). The app's restore path uses it too (launch-flags.js), so a restored session comes back the same way.
+  const launchFor = name => { const fbm = ctx.modelFor && ctx.modelFor(name), set = ALIAS.pick(cfg.model, name); return { model: [fbm, set].find(m => m && OK_MODEL.test(m)) || null, args: xargs(name).trim() }; };
+  // One alert, to the right place. Always: one JSON line in the alerts file (the callers also log).
+  function tell(name, kind, title, body) {
+    try { fs.mkdirSync(path.dirname(ALERTS), { recursive: true });
+      try { if (fs.statSync(ALERTS).size > 512e3) fs.writeFileSync(ALERTS, fs.readFileSync(ALERTS, 'utf8').split('\n').slice(-400).join('\n')); } catch { }
+      fs.appendFileSync(ALERTS, JSON.stringify({ at: new Date().toISOString(), session: name, kind, title, body }) + '\n'); } catch { }
+    // single failed attempts stay in the file (one alert comes with the stop after MAX_FAILS); everything else, for a protected
+    // session too, also goes through the app's own alert path (ctx.alert: a notification and the team's alert command, which
+    // files it as a digest line; it never raises a critical, so no chat room hears of it)
+    const p = protectOf(name); if (kind === 'fail' && !(p && p.alert === 'notify')) return;
+    try { ctx.alert(title, body); } catch (e) { log('WARN  alert not sent: ' + String(e && e.message).slice(0, 80)); }
+  }
+  // tmux copy/view mode: while a pane shows its scroll-back, keys go to tmux and never reach the session, so its input box can
+  // be neither cleared nor typed into (a session sat in view-mode for days and every refresh try failed at its unsent text)
+  const paneMode = s => { const pn = s.kind === 'hermes' ? (s.hermesPane || s.pane) : s.pane; return !!pn && (ctx.tmux(['display', '-p', '-t', pn, '#{pane_in_mode}']) || '').trim() === '1'; };
+  const leaveMode = s => ctx.tmux(['send-keys', '-t', s.kind === 'hermes' ? (s.hermesPane || s.pane) : s.pane, '-X', 'cancel']);   // what pressing q does
+  // No endless retries. Failed attempts are counted per session id. After MAX_FAILS in a row the automatic tries stop: one
+  // explanation is written next to the handoff (REFRESH-STOPPED.md), one alert goes out, and nothing is tried again until the
+  // cause is gone (the pane left its scroll mode, the unsent text changed, the refresh settings file or the app changed; a new
+  // session id has no record) or someone clears it (a refresh by hand that works, or set({ clearStuck: <name or id> })).
+  const LOCAL_PATH = path.join(__dirname, 'local', 'session-refresh.json');
+  const envSig = () => [LOCAL_PATH, __filename].map(f => { try { return Math.round(fs.statSync(f).mtimeMs); } catch { return 0; } }).join(':');
+  const failClass = w => /scroll mode/.test(w) ? 'mode' : /unsent text/.test(w) ? 'draft' : 'other';
+  const FIX = { mode: 'Open its terminal and press q (or Esc) to leave the scroll mode.', draft: 'Send or delete the unsent text in its input box.', other: 'Read the reasons, fix the cause, or refresh it by hand from the Mesh window when it is idle.' };
+  const GONE = { mode: 'its terminal leaves the scroll mode', draft: 'the unsent text is sent, deleted or changed', other: 'the refresh settings file or the app changes' };
+  const WENT = { mode: 'its terminal left the scroll mode', draft: 'the unsent text was sent, deleted or changed', other: 'the refresh settings file or the app changed' };
+  const stopFile = s => path.join(handoffDir(s), 'REFRESH-STOPPED.md');
+  function strike(s, what, boxText) {               // one more failed attempt; true = this one made it stop
+    const all = cfg.stuck || (cfg.stuck = {}), st = all[s.sid] || { n: 0, whys: [] }, n = st.n + 1, cls = failClass(what);
+    all[s.sid] = { n, name: s.name, cls, whys: st.whys.concat(String(what).slice(0, 240)).slice(-MAX_FAILS), at: Date.now(), sig: envSig(), box: cls === 'draft' ? sha(boxText != null ? boxText : (draftText(s) || '')) : null, stopped: n >= MAX_FAILS };
+    save(); return n >= MAX_FAILS && !st.stopped;
+  }
+  function stopNote(s, st) {
+    const f = stopFile(s), last = st.whys[st.whys.length - 1] || '';
+    const text = `# Refresh stopped: ${s.name}\n(${new Date().toLocaleString('sv-SE')})\n\n${MAX_FAILS} refresh attempts in a row failed, so Mesh stopped trying by itself. The old session was kept every time.\n\n`
+      + `## What failed\n${st.whys.map((w, i) => `${i + 1}. ${w}`).join('\n')}\n\n## What to do\n${FIX[st.cls]}\n\n## When Mesh tries again\n- By itself, when ${GONE[st.cls]}.\n`
+      + `- Or when someone clears it: "Refresh now" in the Mesh window (a refresh that works clears it), or the refresh setting clearStuck with this session's name.\n- Log: ${LOG.replace(HOME, '~')}\n`;
+    try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); } catch { }
+    log(`STOP  ${s.name}: ${MAX_FAILS} failed attempts in a row (last: ${last}). No more automatic tries until ${GONE[st.cls]}, or it is cleared. ${FIX[st.cls]} Explanation: ${f.replace(HOME, '~')}`);
+    tell(s.name, 'stop', `Session refresh stopped: ${s.name}`, `${MAX_FAILS} attempts in a row failed (${last}). ${FIX[st.cls]} Mesh will not try again until ${GONE[st.cls]}. Explanation: ${f.replace(HOME, '~')}`);
+  }
+  function unstick(s, why) {
+    if (!(cfg.stuck || {})[s.sid]) return; delete cfg.stuck[s.sid]; save(); try { fs.unlinkSync(stopFile(s)); } catch { }
+    if (why) log(`RETRY ${s.name}: ${why}; automatic refresh tries are allowed again`);
+  }
+  function stopped(s) {                             // true = stopped after MAX_FAILS, and its cause is still there
+    const st = (cfg.stuck || {})[s.sid]; if (!st || !st.stopped) return false;
+    const gone = st.cls === 'mode' ? !paneMode(s) : st.cls === 'draft' ? sha(draftText(s) || '') !== st.box : st.sig !== envSig();
+    if (gone) unstick(s, WENT[st.cls]);
+    return !gone;
+  }
 
   const local = () => ((ctx.getSnap() || {}).sessions || []).filter(s => !s.onPeer && s.sid && !s.watchOnly);   // watched scripts (pane-agents.js) are never refreshed
   const named = s => s.name && !s.auto && !s.headless && !/^[\w-]{8}$/.test(s.name);
@@ -327,8 +459,10 @@ function createRefresh(ctx) {
     const d = t.getDay(), m = t.getHours() * 60 + t.getMinutes();
     return (m >= 23 * 60 + 30 && d >= 1 && d <= 5) || (m < 6 * 60 && d >= 2 && d <= 6);
   };
-  function blocker(s, manual, force) {
+  function blocker(s, manual, force, noGuard, phase) {
     if (!s.pane) return 'not in tmux (in-app or Terminal.app session)';
+    if (!noGuard) { const g = guardWhy(s, phase); if (g) return g.why; }        // a protected session: its own signals come first; neither the context cap nor an order by hand overrides them
+    if (unparkBusy && unparkBusy === s.name) return 'being resumed from its handoff';
     if (s.health === 'working' || s.status === 'busy') return 'in the middle of a turn';
     if (s.health === 'waiting' && s.status !== 'shell') return 'waiting for your input';
     if (s.status === 'shell') return 'running a background shell';
@@ -340,7 +474,8 @@ function createRefresh(ctx) {
     if (js.length && !force) return `${js.length} child job(s) still running (${js.map(j => j.kind).join(', ')})`;
     // unsent text no longer blocks: it is saved, cleared, and typed back into the new session (refresh step 0)
     if (!manual && ctx.quietFor() < 60) return 'you are typing in Mesh' + (ctx.quietWhy ? ' (' + ctx.quietWhy() + ')' : '');      // automatic refreshes wait for a quiet minute
-    const lp = loopInfo(s); if (lp && lp.next - Date.now() < 5 * 60e3 && lp.next - Date.now() > -10 * 60e3) return 'its loop ticks within 5 minutes';
+    const lw = proves(s.name) ? 50 * 60e3 : 5 * 60e3;        // a proven hand-over (handoff + load + verify + proof) takes up to ~50 min: its loop must not tick inside it
+    const lp = loopInfo(s); if (lp && lp.next - Date.now() < lw && lp.next - Date.now() > -10 * 60e3) return `its loop ticks within ${lw / 60e3} minutes`;
     const nb = notBeforeOf(s.name); if (nb && Date.now() < nb) return 'not before ' + new Date(nb).toLocaleString('sv-SE').slice(0, 16);
     if (modeOf(s.name) === 'sunday' && usMarketOpen()) return 'US market hours';
     return null;
@@ -470,16 +605,27 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     return { ok: bad.length === 0 && g.results.length >= Q.length, n: Q.length, bad, retried, qs: Q.map(x => x.q) };
   }
 
+  // the last model a conversation really used (from its transcript), for a session whose snapshot does not show one
+  function transcriptModel(sid) {
+    try {
+      const f = ctx.findTranscript(sid); if (!f) return null;
+      const fd = fs.openSync(f, 'r'), size = fs.fstatSync(fd).size, len = Math.min(size, 1 << 20), b = Buffer.alloc(len);
+      fs.readSync(fd, b, 0, len, size - len); fs.closeSync(fd);
+      const all = b.toString('utf8').match(/"model":"claude-[\w.-]+"/g) || [];
+      return all.length ? all[all.length - 1].slice(9, -1) : null;
+    } catch { return null; }
+  }
+  // the model a session belongs on when no fallback is in force: the one set for it, else the one it runs on now
+  const baseModel = s => { const set = cfg.model[s.name]; if (set && OK_MODEL.test(set)) return set;
+    return /^claude-[\w.-]+$/.test(s.model || '') ? s.model : ((s.kind !== 'hermes' && transcriptModel(s.sid)) || null); };
   function engineOf(s) {
     try {
-      const pp = String(execFileSync('/bin/ps', ['-o', 'ppid=', '-p', String(s.pid)], PS)).trim();
-      const cmd = pp ? String(execFileSync('/bin/ps', ['-o', 'command=', '-p', pp], PS)) : '';
+      const pp = String(execFileSync(process.env.MESH_QA_PS || '/bin/ps', ['-o', 'ppid=', '-p', String(s.pid)], PS)).trim();
+      const cmd = pp ? String(execFileSync(process.env.MESH_QA_PS || '/bin/ps', ['-o', 'command=', '-p', pp], PS)) : '';
       const m = /ollama launch claude --model (\S+)/.exec(cmd); if (m) return { ollama: m[1] };
     } catch { }
-    const fb = ctx.modelFor && ctx.modelFor(s.name); if (fb) return { model: fb };   // an Opus outage fallback is on (model-fallback.js)
-    const set = cfg.model[s.name];                     // the model chosen for this session (token board or settings), from this refresh on
-    if (set && /^(opus|sonnet|haiku|fable|claude-[\w.-]+)$/.test(set)) return { model: set };
-    return { model: /^claude-[\w.-]+$/.test(s.model || '') ? s.model : null };
+    const fb = ctx.modelFor && ctx.modelFor(s.name); if (fb && OK_MODEL.test(fb)) return { model: fb };   // a fallback is in force (model-fallback.js)
+    return { model: baseModel(s) };                    // the model chosen for this session (token board or settings), else the one it runs on
   }
   // ps runs synchronously in the main process, so it always has a time limit: one that never returned froze the whole app
   // for hours (2026-12-10). SIGKILL, since the call only ends once the child is really gone.
@@ -499,39 +645,283 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     return out;
   }
 
+  // ---------------- the proof: a first real turn of the new session (2026-12-24) ----------------
+  // What a session wrote since a time: replies from the model (text or tool calls; acts: those with a tool call), and whether the last thing was the
+  // CLI's own error line (an API error, a limit that was reached: isApiErrorMessage, model "<synthetic>").
+  async function turnSince(kind, sid, since) {
+    if (kind === 'hermes') { const n = (await repliesSince('hermes', sid, since)).trim() ? 1 : 0; return { real: n, acts: n, err: '' }; }
+    const f = ctx.findTranscript(sid); let real = 0, acts = 0, err = '', realAt = 0, errAt = 0; if (!f) return { real, acts, err };
+    try {
+      for (const l of fs.readFileSync(f, 'utf8').split('\n')) {
+        if (!l.includes('"type":"assistant"')) continue;
+        const m = /"timestamp":"([^"]+)"/.exec(l), at = m ? Date.parse(m[1]) : 0; if (!at || at < since) continue;
+        let j; try { j = JSON.parse(l); } catch { continue; }
+        const msg = j.message || {}, c = Array.isArray(msg.content) ? msg.content : [];
+        if (j.isApiErrorMessage || msg.model === '<synthetic>') { err = c.filter(b => b.type === 'text').map(b => b.text).join(' ').replace(/\s+/g, ' ').slice(0, 120) || 'error'; errAt = at; }
+        else if (c.some(b => b.type === 'text' || b.type === 'tool_use')) { real++; realAt = at; if (c.some(b => b.type === 'tool_use')) acts++; }
+      }
+    } catch { }
+    return { real, acts, err: errAt && errAt >= realAt ? err : '' };
+  }
+  // Did the old session do anything after a time (after it wrote its handoff)? A relayed message, a reminder or a loop tick
+  // would make its handoff stale, and two copies would be at work. Its transcript is read again only when it was written to.
+  const oldWorkedSince = (kind, oldSid, since) => { let mark = -1; return async () => {
+    const o = live(oldSid); if (!o) return null;
+    if (o.health === 'working' || o.status === 'busy') return 'the old session started working again after its handoff';
+    if (kind === 'hermes') return (await repliesSince('hermes', oldSid, since)).trim() ? 'the old session worked again after its handoff' : null;
+    let mt = 0; try { mt = fs.statSync(ctx.findTranscript(oldSid)).mtimeMs; } catch { }
+    if (mt === mark) return null; mark = mt;
+    return (await repliesSince('claude', oldSid, since)).trim() ? 'the old session worked again after its handoff' : null;
+  }; };
+  // After the go-ahead the new session must complete a first real turn: a reply from the model and the turn over, with no
+  // error at its end. A turn that stopped at a question on its screen is not over. Meanwhile the old session stays as it is; if
+  // IT starts to work, the new one loses. At the time limit a session that is still writing, with replies and no error, counts
+  // as working (a long first task). One that has written nothing for 5 minutes (a long silent tool, or a hanging one) gets 10
+  // more minutes to end its turn. After that, or at a question: not proven and "stuck", so settle() below closes neither.
+  async function prove(kind, newSid, since, ms, oldWorked) {
+    let miss = 0; const min = x => Math.round(x / 60e3);
+    for (let at = 5000; ; at += 5000) {                   // how long it was watched, counted: a clock that is set changes nothing
+      await sleep(5000);
+      const ow = oldWorked ? await oldWorked() : null; if (ow) return { ok: false, why: ow + ' (never two at work)' };
+      const n = live(newSid);
+      if (!n) { if (++miss >= 7) return { ok: false, why: 'it ended before it finished a first turn' }; continue; }
+      miss = 0; const t = await turnSince(kind, newSid, since), asks = asking(n);
+      if (n.health !== 'working' && n.status !== 'busy' && !asks) {
+        if (t.err) return { ok: false, why: `its first turn ended with an error (${t.err})` };
+        if (t.real) return { ok: true, how: `the new session completed its first turn (${t.real} repl${t.real === 1 ? 'y' : 'ies'}, ${Math.round((Date.now() - since) / 1000)} s after the go-ahead)` };
+        if (at >= ms) return { ok: false, why: `no completed first turn within ${min(ms)} minutes of the go-ahead` };
+      } else if (at >= ms) {
+        if (n.health === 'working' && t.real && !t.err) return { ok: true, how: `the new session is still in its first turn after ${min(at)} min, with ${t.real} replies and no error: taken as working` };
+        if (asks || at >= ms + 10 * 60e3) return { ok: false, stuck: true, why: asks ? 'it waits for an answer to a question on its screen' : `its first turn did not end within ${min(at)} minutes and ${t.real ? 'it writes nothing' : 'it never replied'}` };
+      }
+    }
+  }
+  // at work: in a turn, a background shell, sub-agents. idle enough to be closed or typed into: not at work and not waiting for an answer
+  const atWork = x => !!x && (x.health === 'working' || x.status === 'busy' || x.status === 'shell' || !!x.subagents);
+  const idleOf = x => !!x && !atWork(x) && x.health !== 'waiting';
+  const asking = x => !!x && x.health === 'waiting' && x.status !== 'shell';      // stopped at a question on its screen
+  // Gone for good: not in the session list for 30 s in a row AND its process has ended. One look can miss a live session (its
+  // file is read while it is being written), so one look never decides anything. x: { sid, pid }; no pid: only the list counts.
+  const pidUp = pid => { if (!pid) return false; try { process.kill(+pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+  async function gone(x) {
+    for (let i = 0; x.sid && i < 7; i++) { if (i) await sleep(5000); if (live(x.sid)) return false; }
+    return !pidUp(x.pid);
+  }
+  // A protected session, and the hand-over did not happen (or a rehearsal is over): which of the two copies stays? The one
+  // place that decides it, for a refresh and for the recovery after a restart. It closes nothing itself. In doubt both stay.
+  //   told: the new one was told that it is the live session. It may be closed only while the old one is idle and still the
+  //     same process, and while no job runs that the new one may have started. Not told: it has no work of its own, the old one
+  //     only has to be there. Either way a turn of the new one ends first (up to 10 min): a script's message may have reached it.
+  //   stuck: it did not end its first turn during the whole proof: not waited for again, both stay.
+  // Returns { keep: 'old' } (close the new one; later: true = when its turn is over), { keep: 'new' } (the old one ended, the
+  // new one is the only copy), { keep: 'none' } (both ended) or { keep: 'both', why }.
+  async function settle(name, old, neu, { told, stuck } = {}) {
+    const busy = () => { const n = live(neu.sid); return !n || atWork(n); }, wait = () => told ? !(idleOf(live(old.sid)) && idleOf(live(neu.sid))) : busy();
+    let og = await gone(old), ng = await gone(neu);
+    for (let t = 0; t < 600 && !stuck && !og && !ng && wait(); t += 5) {
+      await sleep(5000);
+      if (!live(old.sid)) { og = await gone(old); t += 30; }
+      if (!live(neu.sid)) { ng = await gone(neu); t += 30; }
+    }
+    if (ng && !og) og = await gone(old);                  // looking for the new one took 30 s: the old one may have ended meanwhile
+    if (og || ng) return { keep: !og ? 'old' : ng ? 'none' : 'new' };
+    if (!told) return { keep: 'old', later: busy() };
+    let job, o, n;
+    for (let i = 0; i < 4 && !(o && n); i++) {             // one of them missing from this one look: all of it again
+      if (i) await sleep(5000);
+      job = idleOf(live(neu.sid)) ? await guardNow({ ...live(neu.sid), name }, 'handover') : null;
+      o = live(old.sid); n = live(neu.sid);                // the last look: nothing is waited for between it and the closing
+    }
+    const why = stuck ? 'The new one is still in its first turn' : !o || !n ? 'One of the two is missing from the session list' : !idleOf(n) ? 'The new one is still in a turn' : !idleOf(o) ? 'The old one is busy'
+      : old.pid && o.pid !== old.pid ? 'The old one is no longer the same process' : job ? `A job runs that the new one may have started (${job.why.replace(/^protected: /, '')})` : '';
+    return why ? { keep: 'both', why } : { keep: 'old' };
+  }
+  // An end that needs the owner's eye: what is remembered, one log line, one warning. d: from settle(); j: the journal of the refresh
+  function warnKept(d, j, what, told) {
+    const id = x => String(x || '').slice(0, 13), hand = canonical(j.name).replace(HOME, '~');
+    const say = (line, title, body) => { log(line); tell(j.name, 'warn', title, body + (j.draft ? ` The text that was not sent is saved at ${j.draft.replace(HOME, '~')}.` : '') + ` Log: ${LOG.replace(HOME, '~')}`); };
+    if (d.later) {                          // closed by the tick when its turn is over, and only while the old one is there
+      (cfg.pendingClose || (cfg.pendingClose = {}))[j.newSid] = { name: j.name, isH: j.isH, pane: j.newPane, newSid: j.oldSid, since: Date.now(), prove: true }; save();
+      say(`HOLD  ${j.name}: ${what}; the old session stays. The new one ${id(j.newSid)} is in a turn that has not ended (perhaps a message that a script typed into its window): it is closed when that is over`,
+        `Session refresh: a second ${j.name} is still at work`, `The refresh did not happen (${what}) and the old session stays. The new one (${id(j.newSid)}) is still in a turn, perhaps on a message that a script typed into its window. Mesh closes it when that turn is over. Look at it if this lasts.`);
+    } else if (d.keep === 'both') {
+      (cfg.bothKept || (cfg.bothKept = {}))[j.name] = { old: j.oldSid, neu: j.newSid, at: Date.now(), why: what }; save();
+      say(`KEEP  ${j.name}: ${what}; ${d.why}, so both sessions are kept (old ${id(j.oldSid)}, new ${id(j.newSid)}); nothing more is tried for this name until one of them is gone`,
+        `Session refresh: two copies of ${j.name} kept`, `${what}. ${d.why}, so Mesh closed neither. Keep the one with the current work and close the other by hand when it is idle (old ${id(j.oldSid)}, new ${id(j.newSid)}).`);
+    } else if (d.keep === 'none') {
+      say(`ERR   ${j.name}: ${what}; no session of this name is left (Mesh closed none); the handoff is at ${hand}`,
+        `Session refresh: ${j.name} is not running`, `${j.newSid ? 'Both the old and the new session' : 'The session'} ended during its refresh, not closed by Mesh (${what}). Start it again: resume its last conversation (${j.oldSid}) from the session list, or start a new one from its handoff ${hand}.`);
+    } else if (told) {
+      say(`KEEP  ${j.name}: the old session is gone, so the new one ${id(j.newSid)} stays although ${what}`,
+        `Session refresh: check ${j.name}`, `The old session ended during the hand-over, so the new one was kept although ${what}. Check that it works.`);
+    } else {
+      say(`KEEP  ${j.name}: ${what}; the old session is gone, so the new one ${id(j.newSid)} stays; it was not told to continue`,
+        `Session refresh: ${j.name} waits for you`, `The old session ended during its refresh (${what}). The new one was kept, but it was not told to continue${j.loop ? ' and its /loop does not run' : ''}: look at it, then tell it to go on from its handoff ${hand}.`);
+    }
+  }
+  // the new one ended after its proof and the old one goes on: its colour, group and keeper scripts come back to it (a keeper
+  // that still knew the ended one would start it again next to the old one)
+  const moveBack = (name, oldSid, newSid) => { safe(name, 'moving its colour, group and fallback state back', () => ctx.remap(newSid, oldSid)); safe(name, 'updating its keeper scripts', () => keepers(name, newSid, oldSid)); };
+  // the new one was told to go on, used its tools, and was closed or ended: the old one knows nothing about that work ('' = it did nothing)
+  async function workedNote(j) {
+    const t = j.contAt ? await turnSince(j.isH ? 'hermes' : 'claude', j.newSid, j.contAt) : {}; if (!t.acts) return '';
+    return ` The new session was told to go on and used its tools (${t.acts} time${t.acts === 1 ? '' : 's'}) before it ended. The old session goes on and knows nothing about that: check conversation ${j.newSid} for finished or half-done work, so that nothing is done twice.`;
+  }
+  // Closing the old session after a PROVEN hand-over (protected sessions): only when the new one is still alive, the old
+  // one is idle (waited for up to 5 min) and runs no child jobs; otherwise it stays open and pendingClose closes it later.
+  // Its pane is the one it has now; a remembered pane id is used only when no live session sits in it.
+  // Returns false when the new one has ended meanwhile (said to the owner), else true.
+  async function closeOld(o) {
+    const old = { sid: o.sid, pid: o.pid }, neu = { sid: o.newSid, pid: o.newPid }, at = ` Log: ${LOG.replace(HOME, '~')}`;
+    const hold = (od, still) => {
+      cfg.pendingClose = cfg.pendingClose || {}; cfg.pendingClose[o.sid] = { name: o.name, isH: o.isH, pane: od ? od.pane : o.pane, newSid: o.newSid, since: Date.now(), prove: true };
+      if (o.j && o.j.loop) (cfg.loopDue || (cfg.loopDue = {}))[o.newSid] = { name: o.name, newSid: o.newSid, oldSid: o.sid, loop: o.j.loop };      // its /loop never runs in both: the tick starts it in the new one when the old one is closed
+      save(); if (o.j && o.j.loop) { o.j.loop = null; journal(o.j); }
+      if (asking(live(o.newSid))) { log(`HOLD  ${o.name}: the new session stopped at a question right after its proof; the old one stays open until it is answered`);
+        tell(o.name, 'warn', `Session refresh: the new ${o.name} asks a question`, `It proved itself and then stopped at a question on its screen: answer it there (${o.newSid.slice(0, 13)}). The old one (${o.sid.slice(0, 13)}) stays open until then and is closed after that.${at}`); return true; }
+      log(`HOLD  ${o.name}: old session kept open until it is idle and its ${still.length} job(s) finish (never killed)${still.length ? ':\n' + jobList(still) : ''}`);
+      if (!still.length || protectOf(o.name)) tell(o.name, 'warn', `Session refresh: the old ${o.name} is still at work`, `The new session is live and proved itself, but the old one (${o.sid.slice(0, 13)}) is busy, waits for an answer or has a job running, so two copies are open. Mesh closes the old one as soon as it is idle. Look at it if this lasts.${at}`);
+      return true;
+    };
+    try {
+      for (let t = 0; t < 300 && !idleOf(live(o.sid)); t += 5) { if (!live(o.sid)) { if (await gone(old)) break; t += 30; } await sleep(5000); }
+      if (await gone(old)) log(`NOTE  ${o.name}: the old session had already ended`);
+      else if (await gone(neu)) { log(`KEEP  ${o.name}: the new session ended after its proof, so the old one ${o.sid.slice(0, 13)} is NOT closed`); moveBack(o.name, o.sid, o.newSid);
+        tell(o.name, 'warn', `Session refresh: check ${o.name}`, `The new session ended right after it proved itself, so the old one was kept open. It knows nothing about what the new one did: look at conversation ${o.newSid}.${at}`); return false; }
+      else {
+        const od = live(o.sid), still = od ? jobsOf(od).filter(j => j.kind !== 'tmux job') : [];
+        if (still.length || !idleOf(od) || !live(o.newSid) || asking(live(o.newSid))) return hold(od, still);
+        await ctx.sendToSession(o.sid, o.isH ? '/quit' : '/exit'); await sleep(12000);
+        const cur = live(o.sid); if (cur && !idleOf(cur)) return hold(cur, []);      // a message reached it in these seconds: not killed in the middle of that turn
+        const op = cur ? cur.pane : (o.pane && ctx.panes.has(o.pane) && !local().some(x => x.pane === o.pane) ? o.pane : null);
+        if (op && op !== o.newPane && ctx.panes.has(op)) ctx.tmux(['kill-pane', '-t', op]); if (o.isH && op) ctx.hermes.forget(op);
+        await sleep(5000); if (o.s) strays(o.name, o.s, o.kids || [], o.newSid);
+      }
+      if (await gone(neu)) { log(`ERR   ${o.name}: the new session ended while the old one was being closed; no session of this name is left`);
+        tell(o.name, 'warn', `Session refresh: ${o.name} is not running`, `The new session ended by itself while the old one was being closed. Start it again: resume its last conversation (${o.newSid}) from the session list, or start a new one from its handoff ${canonical(o.name).replace(HOME, '~')}.${at}`); return false; }
+    } catch (e) {
+      log(`ERR   ${o.name}: the old session could not be closed (${String(e && e.message || e).slice(0, 120)}); it may still be open next to the new one`);
+      tell(o.name, 'warn', `Session refresh: close the old ${o.name}`, `The new session is live, but closing the old one failed. If two sessions named ${o.name} are open, close the older one in Mesh.${at}`);
+    }
+    return true;
+  }
+  // its /loop starts again in the new session, once the old one is out of the way, unless it has set the same one itself. A
+  // prompt that is not taken is tried again; then it is said
+  async function rearm(j, done = () => { j.loop = null; journal(j); }) {
+    if (!j.loop) return; const prompt = j.loop.prompt; let r = null;
+    for (let i = 0; i < 60 && live(j.newSid) && live(j.newSid).health === 'working'; i++) await sleep(5000);
+    if (((loopInfo({ sid: j.newSid }) || {}).prompt || '').trim() === prompt.trim()) { done(); return log(`LOOP  ${j.name}: the new session has started it itself (${prompt.slice(0, 80)})`); }
+    for (let i = 0; i < 3; i++) { if (i) await sleep(10000); r = await ctx.sendToSession(j.newSid, prompt); if (!r || r.ok !== false) break; }
+    done();                                                                 // a restart from here on must not start it a second time
+    if (r && r.ok === false) { log(`WARN  ${j.name}: its /loop could not be started again (${r.err || 'not sent'})`);
+      return tell(j.name, 'loop', `Loop not running after refresh: ${j.name}`, `Its prompt could not be typed into the new session (${r.err || 'not sent'}). Open it in Mesh and send: ${prompt.slice(0, 200)}`); }
+    log(`LOOP  ${j.name}: re-armed (${prompt.slice(0, 80)})`); watchTick(j.name, j.newSid, Date.now());
+  }
+  // what is written under the headings of a handoff (a file of headings only is not a handoff)
+  const bodyOf = t => String(t || '').split('\n').filter(l => l.trim() && !/^\s*#{1,6}(\s|$)/.test(l)).join('\n');
+  const safe = (name, what, fn) => { try { return fn(); } catch (e) { log(`WARN  ${name}: ${what} failed: ${String(e && e.message || e).slice(0, 120)}`); } };
+
   // ---------------- one refresh ----------------
   async function refresh(s, why, opt = {}) {
     if (running) return { ok: false, err: 'another refresh is running (' + running.name + ')' };
-    const b = blocker(s, !!opt.manual, !!opt.force); if (b) { log(`SKIP  ${s.name}: ${b} (${why})`); return { ok: false, err: b }; }
+    if (!recovered && fs.existsSync(JOURNAL)) return { ok: false, err: 'a refresh that a restart cut short is settled first: try again in a few minutes' };
+    running = { name: s.name, step: 'check' };          // taken before the first wait: a second call must not pass while the busy check runs
+    // a protected session with a signal on: nothing is sent to it and nothing is counted; one log line a day says why
+    let g0 = null, b = '';
+    try {
+      g0 = s.pane ? await guardNow(s) : null; if (!g0 && cfg.deaf) delete cfg.deaf[s.name];
+      if (!g0) { const cur = live(s.sid); if (cur) s = { ...cur, name: s.name }; b = cur ? blocker(s, !!opt.manual, !!opt.force, true) : 'it is not in the session list right now'; }      // (the list a tick works through can be an hour old)
+    } catch (e) { b = 'its guard could not be read: ' + String(e && e.message || e).slice(0, 80); }
+    if (g0) { running = null; heldLog(s, g0, why); return { ok: false, err: g0.why, held: true }; }
+    if (b) { running = null; log(`SKIP  ${s.name}: ${b} (${why})`); return { ok: false, err: b }; }
     const jobs = jobsOf(s);               // only non-empty on a forced refresh: listed in the handoff, taken over, never killed
     running = { name: s.name, step: 'handoff' };
-    const J = { name: s.name, oldSid: s.sid, oldPane: s.pane, isH: s.kind === 'hermes', step: 'handoff' };
-    const step = st => { running.step = st; J.step = st; J.newSid = newSid; J.newPane = newPane; J.renamed = renamed; journal(J); };
+    const P = proves(s.name), J = { name: s.name, oldSid: s.sid, oldPane: s.pane, oldPid: s.pid, isH: s.kind === 'hermes', step: 'handoff' };      // P: the proven hand-over
+    const step = st => { running.step = st; Object.assign(J, { step: st, newSid, newPane, newPid, renamed }); return journal(J); };
     journal(J);
     const t0 = Date.now(), name = s.name, isH = s.kind === 'hermes', eng = isH ? { hermes: true } : engineOf(s), useOllama = isH || !!eng.ollama;
-    let newPane = null, renamed = false, newSid = null;
+    let newPane = null, renamed = false, newSid = null, newPid = 0;
+    let handed = false, boxNow = null;    // handed: the new session has taken over, nothing may close it any more
+    let wentLive = false;                 // it was told "you are now the live session" (protected hand-over)
     const tmuxSess = (ctx.tmux(['display', '-p', '-t', s.pane, '#{session_name}']) || '').trim() || 'mesh';
     const oldWin = (ctx.tmux(['display', '-p', '-t', s.pane, '#{window_name}']) || '').trim() || name;   // keepers look for their window by name: the new one takes it
     // close the new session; a Hermes one first gives the name back (Hermes titles are unique), then the old one takes it again
     const dropNew = async () => {
       if (isH && newSid && live(newSid)) { await ctx.sendToSession(newSid, '/title ' + name + ' · discarded ' + dayKey() + ' ' + Date.now() % 1e5); await sleep(4000); }
-      if (newPane) { ctx.tmux(['kill-pane', '-t', newPane]); if (isH) ctx.hermes.forget(newPane); }
+      if (newPane && !local().some(x => x.pane === newPane && x.sid !== newSid)) { ctx.tmux(['kill-pane', '-t', newPane]); if (isH) ctx.hermes.forget(newPane); }
       if (renamed && isH) { await sleep(2000); await ctx.sendToSession(s.sid, '/title ' + name); }
     };
-    const fail = async (what) => {
-      log(`FAIL  ${name}: ${what}; old session kept`);
+    // A failed attempt: the new session is closed and the old one stays as it was. It is counted: after MAX_FAILS in a row the
+    // automatic tries stop (one explanation, one alert). o.held: a protected session became busy during the attempt (counted
+    // too: each try cost a full handoff). After the hand-over (handed) the new session is the live one: an error there never
+    // closes it. Nothing in here may throw, or the refresh lock (running) would stay set for good.
+    // the count and the one alert of a failed attempt (the alert only at the stop; single failures go to the alerts file).
+    // o.said: the owner has been told already
+    const countFail = (what, o = {}) => {
+      if (opt.dry) return;
+      const was = (cfg.stuck || {})[s.sid], stopNow = strike(s, what, boxNow), st = (cfg.stuck || {})[s.sid];
+      if (stopNow) stopNote(s, st);                                   // the last allowed failure: one explanation and one alert, then no more tries
+      else if (!(was && was.stopped) && !o.said) tell(name, 'fail', `Session refresh ${o.held ? 'held' : 'failed'}: ${name}`, `${what}. The old session is still running; nothing to do unless it repeats (attempt ${st.n} of ${MAX_FAILS}; after ${MAX_FAILS} in a row the automatic tries stop). Log: ${LOG.replace(HOME, '~')}`);
+    };
+    // The new session goes again and the old one stays (line: the log line for that). For a protected session settle() looks at
+    // both first and says what may be closed; every end that is not this plain one is told to the owner.
+    const undo = async (what, o, line) => {
+      const d = P ? await settle(name, { sid: s.sid, pid: s.pid }, { sid: newSid, pid: newPid }, { told: wentLive, stuck: o.stuck }) : { keep: 'old' };
+      if (isH) d.later = false;                                         // Hermes: the name has to go back to the old one now
+      if (d.keep !== 'old' || d.later) { warnKept(d, J, what, wentLive); return d; }
+      if (line) log(line);
       await dropNew().catch(() => { });
-      ctx.alert(`Session refresh failed: ${name}`, `${what}. The old session is still running; nothing to do unless it repeats. Log: ${LOG.replace(HOME, '~')}`);
-      if (matchAny(cfg.reportOn, name)) ctx.report(`[session refresh] ${name}: FAILED (${what}). Old session kept running.`);
-      if (draft) { const back = await restoreDraft(s.pane && s.kind !== 'hermes' ? s.pane : (s.hermesPane || s.pane), draft.text, s).catch(() => false);
-        log(`DRAFT ${name}: ${back ? 'unsent text typed back into the old session' : 'unsent text could not be typed back; saved at ' + draft.file.replace(HOME, '~')}`); }
-      journal(null); running = null; return { ok: false, err: what };
+      if (P && await gone({ sid: s.sid, pid: s.pid })) { warnKept({ keep: 'none' }, J, what, wentLive); return { keep: 'none' }; }      // the last look: it ended while the new one was being closed
+      const did = await workedNote(J); if (did) tell(name, 'warn', `Session refresh: ${name} is back on its old session`, `${what}.${did}`);
+      return d;
+    };
+    const fail = async (what, o = {}) => {
+      if (handed) {
+        log(`ERR   ${name}: a step after the hand-over failed (${what}); the new session ${String(newSid).slice(0, 13)} is live and stays`);
+        tell(name, 'warn', `Session refresh: check ${name}`, `It was refreshed, but a later step failed (${what}). The new session is live. Log: ${LOG.replace(HOME, '~')}`);
+        journal(null); running = null; return { ok: true, sid: newSid, warn: what };
+      }
+      let out = { ok: false, err: what, ...(o.held ? { held: true } : {}) };
+      try {
+        const d = await undo(what, o, o.held ? `HOLD  ${name}: ${what}; the new session was closed and the old one stays (counted: ${MAX_FAILS} in a row stop the automatic tries)` : `FAIL  ${name}: ${what}; old session kept`);
+        if (d.keep === 'new' && wentLive) { handed = true; moveTo(); await rearm(J); out = { ok: true, sid: newSid, warn: what }; }   // the only copy, and it was told to go on: it is the session now
+        else if (d.keep === 'new' || d.keep === 'none') out.err += d.keep === 'new' ? ' (the old session ended by itself, the new one was kept)' : ' (no session of this name is left)';
+        else {
+          if (d.keep === 'both') { out.keptBoth = true; out.err += ' (both sessions kept)'; }
+          countFail(what, { ...o, said: d.keep === 'both' || d.later });   // a guard that trips just before the hand-over counts too: each try cost a full handoff
+          if (d.keep === 'old' && !d.later && !o.held && matchAny(cfg.reportOn, name)) safe(name, 'the report', () => ctx.report(`[session refresh] ${name}: FAILED (${what}). Old session kept running.`));
+          if (d.keep === 'old') await draftBack();
+        }
+      } catch (e) { const w = String(e && e.message || e).slice(0, 120); log(`ERR   ${name}: while closing a failed refresh: ${w}`);
+        if (P) tell(name, 'warn', `Session refresh: check ${name}`, `Its refresh failed (${what}) and could not be cleaned up (${w}). If two sessions named ${name} are open, keep the one with the current work. Log: ${LOG.replace(HOME, '~')}`); }
+      journal(null); running = null; return out;
+    };
+    // the unsent text goes back into the box of the old session (a protected one: only when nothing new was typed there)
+    const draftBack = async () => { if (!draft) return;
+      const back = !(P && (draftText(s) || asking(live(s.sid)))) && await restoreDraft(s.pane && s.kind !== 'hermes' ? s.pane : (s.hermesPane || s.pane), draft.text, s).catch(() => false);
+      log(`DRAFT ${name}: ${back ? 'unsent text typed back into the old session' : 'unsent text could not be typed back; saved at ' + draft.file.replace(HOME, '~')}`);
+      if (P && !back) tell(name, 'draft', `Session refresh: ${name} unsent text not restored`, `Your unsent text is saved at ${draft.file.replace(HOME, '~')}. Paste it back yourself.`); };
+    // everything that pointed at the old session now points at the new one
+    const moveTo = () => {
+      step('move');
+      cfg.alias[newSid] = cfg.alias[s.sid] || s.sid; cfg.prev[newSid] = s.sid;
+      cfg.last[name] = { at: Date.now(), from: s.sid, to: newSid, why, secs: Math.round((Date.now() - t0) / 1000), handoff: J.hand, checked: J.checked };
+      try { const L = LINEAGE.record(FALLBACK, { name, machine: MACHINE, from: s.sid, to: newSid, why }); cfg.last[name].lid = L.lid; cfg.last[name].gen = L.gen; linAt = 0; } catch (e) { log(`WARN  ${name}: lineage not recorded: ${e.message}`); }
+      save(); safe(name, 'moving its colour, group and fallback state', () => ctx.remap(s.sid, newSid)); safe(name, 'updating its keeper scripts', () => keepers(name, s.sid, newSid));
     };
     let draft = null;
     try {
-      // 0. unsent text in its box: saved next to the handoff, cleared, and typed back into the new session at the end
+      // 0. a terminal in tmux scroll mode (copy or view mode) takes every key itself: leave it first. If it stays in it,
+      //    nothing typed can reach the session (its unsent text cannot be cleared either), so the attempt ends here.
+      if (paneMode(s)) {
+        leaveMode(s); await sleep(500);
+        if (paneMode(s)) return fail('its terminal is in tmux scroll mode (copy or view mode) and does not leave it, so nothing typed reaches the session');
+        log(`MODE  ${name}: its terminal was in tmux scroll mode (keys did not reach the session); left it`);
+      }
+      // 0a. unsent text in its box: saved next to the handoff, cleared, and typed back into the new session at the end
       const dt = draftText(s);
       if (dt) {
+        boxNow = dt;
         const f = path.join(handoffDir(s), 'UNSENT-INPUT.txt'); fs.mkdirSync(path.dirname(f), { recursive: true });
         fs.writeFileSync(f, dt + '\n'); draft = { text: dt, file: f }; J.draft = f; journal(J);
         if (!await clearDraft(s)) { draft = null; return fail('unsent text in its input box could not be cleared (saved at ' + f.replace(HOME, '~') + ', still in the box)'); }
@@ -547,27 +937,36 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
           return fail(`no ${fl.reply || 'FLUSHED'} confirmation within ${mins} min, so today's refresh is skipped`); }
         log(`FLUSH ${name}: confirmed ${tag}`);
       }
-      log(`START ${name} (${isH ? 'Hermes' : eng.ollama ? 'Claude Code on ' + eng.ollama : 'Claude Code'}, ${why})`);
+      log(`START ${name} (${isH ? 'Hermes' : eng.ollama ? 'Claude Code on ' + eng.ollama : 'Claude Code' + (eng.model ? ' on ' + eng.model : '')}, ${why})`);
+      if (!isH && !eng.ollama && !eng.model) log(`WARN  ${name}: no model is known for it (none set, none in its snapshot or transcript): the new session starts on the CLI's default model`);
+      if (!isH && argsBad(name)) log(`WARN  ${name}: its launch flags are NOT used, only plain flags and paths are allowed: ${argsBad(name).slice(0, 120)}`);
       // 1. a complete handoff
       const fb = handoffDir(s); fs.mkdirSync(fb, { recursive: true });
       const where = isH ? `Write it as HANDOFF.md in this project's folder (${s.cwd}), where your instructions and jobs read it; Mesh keeps a copy in ${fb}.`
         : `Write it to ${path.join(fb, 'HANDOFF.md')}: the one canonical place for this session's handoff (not the project folder).`;
       const ex = extraFor(name), newCwd = ex.cwd && fs.existsSync(tilde(ex.cwd)) ? tilde(ex.cwd) : s.cwd, since = Date.now(), nonce = crypto.randomBytes(3).toString('hex').toUpperCase();   // each request its own token: a late reply to an earlier one never counts
+      const rem = (s.roots || []).filter(r => r && r.kind === 'cron');      // reminders set inside the session: they end with it
       const ask = (opt.park ? `[Mesh idle park] Nobody has used this session for ${cfg.idleHours} hours and nothing of it is running, so it will be closed to free memory. It comes back from your handoff when the owner resumes it. `
         : `[Mesh session refresh] This session will be replaced by a fresh one with the same name, so it stays fast and cheap. `)
         + `${where} A new session with no memory of this conversation must be able to carry on exactly. ${LEAN} `
         + `Write the whole file now with the sections below, even if you wrote a handoff before (its saved time and sections are checked). Reference existing files by path instead of copying them. Sections:\n${TEMPLATE}\n${ex.handoff ? ex.handoff + '\n' : ''}`
         + (jobs.length ? `These child jobs of yours are STILL RUNNING and will keep running (never kill them). In section 5 list every one: what it does, its pid, where its output/result lands (file, log, task output path) and how the new session collects it when it ends:\n${jobList(jobs)}\n` : '')
+        + (rem.length ? `You have ${rem.length} reminder(s) or scheduled wake-up(s) set inside this session; they end with it. In section 5 write each one with its exact time and its full prompt, so the new session can set them again.\n` : '')
         + `Don't start other work. When the file is saved, reply with exactly one line: REFRESH-HANDOFF-DONE-${nonce} <absolute path of HANDOFF.md>`;
       const sent = await ctx.sendToSession(s.sid, ask); if (sent && sent.ok === false) return fail('could not ask for the handoff: ' + (sent.err || ''));
       const hm = await waitFor(isH ? 'hermes' : 'claude', s.sid, since, new RegExp(`REFRESH-HANDOFF-DONE-${nonce}\\s+(\\S.*?HANDOFF\\.md)`), 30 * 60e3);
       if (!hm) return fail('no handoff within 30 minutes');
+      const handSeen = Date.now();        // anything the old session does after this makes the handoff stale (checked at the hand-over)
       let hand = hm.m[1].replace(/^~(?=\/)/, HOME);
       let st; try { st = fs.statSync(hand); } catch { return fail('handoff file not found: ' + hand); }
       if (st.mtimeMs < since - 5000) return fail('handoff file was not saved again for this request: ' + hand);
-      if (/^\/(private\/)?(tmp|var)\//.test(hand)) return fail('handoff written to a temporary folder: ' + hand);
+      if (/^\/(private\/)?(tmp|var)\//.test(hand) && !path.resolve(hand).startsWith(path.resolve(FALLBACK) + path.sep)) return fail('handoff written to a temporary folder: ' + hand);   // (a QA instance may keep its whole handoff folder there)
       const hand0 = hand; hand = adopt(name, hand); if (hand !== hand0) log(`NOTE  ${name}: handoff was written to ${hand0.replace(HOME, '~')}; moved to the canonical place`);
       const handText = fs.readFileSync(hand, 'utf8');
+      // the file the new session will read must itself be this request's handoff: not a pointer, not an older copy, not headings only
+      let st2 = null; try { st2 = fs.statSync(hand); } catch { }
+      if (!st2 || st2.mtimeMs < since - 5000 || /^Handoff moved to /.test(handText)) return fail('the handoff in the canonical place was not saved for this request: ' + hand.replace(HOME, '~'));
+      if (bodyOf(handText).length < 200) return fail(`handoff has its headings but almost nothing under them (${bodyOf(handText).length} characters)`);
       // every part of the template, by meaning (a session may word its headings its own way)
       const heads = handText.split('\n').filter(l => /^#{1,4}\s/.test(l)).join('\n');
       const PARTS = [['purpose', /purpose|project|session|what (it|this)/i], ['rules', /rule|decision/i], ['how it works', /how it works|logic|feature|pipeline/i],
@@ -579,38 +978,41 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
       if (!rb.length && actsAsOwner(name)) return fail('handoff has no section 0 rulebook (this session acts as the owner: its rule files must be listed by path)');
       const lin = LINEAGE.ensure(FALLBACK, { name, machine: MACHINE, sid: s.sid, start: s.startedAt || 0 }); linAt = 0;
       LINEAGE.stamp(hand, lin.lid, lin.gen + 1, s.sid);          // the next generation's id is in its handoff
+      let handSha = ''; try { handSha = sha(fs.readFileSync(hand, 'utf8')); } catch { }   // the file as the new session will load it: compared again at the hand-over
       if (opt.park) {                       // idle park: the handoff is the session now; close it, list it under Parked
+        const gp = await guardNow(s, 'handover'); if (gp) return fail(gp.why + ' (seen just before it was parked)', { held: true });
         step('close'); archive(s); LINEAGE.close(FALLBACK, name, s.sid);
-        cfg.parked[name] = { sid: s.sid, at: Date.now(), handoff: hand, cwd: newCwd, session: tmuxSess, title: oldWin, model: (engineOf(s) || {}).model || null, ollama: eng.ollama || null, lid: lin.lid, gen: lin.gen, idleH: opt.idleH != null ? opt.idleH : Math.round((Date.now() - (s.lastUseAt || Date.now())) / 3600e3) };
+        cfg.parked[name] = { sid: s.sid, at: Date.now(), handoff: hand, sha: handSha, cwd: newCwd, session: tmuxSess, title: oldWin, model: baseModel(s), ollama: eng.ollama || null, lid: lin.lid, gen: lin.gen, idleH: opt.idleH != null ? opt.idleH : Math.round((Date.now() - (s.lastUseAt || Date.now())) / 3600e3) };
         save();
         await ctx.sendToSession(s.sid, '/exit'); await sleep(12000);
         if (ctx.panes.has(s.pane)) ctx.tmux(['kill-pane', '-t', s.pane]);
         log(`PARK  ${name}: idle ${cfg.parked[name].idleH} h, handoff ${hand.replace(HOME, '~')}; closed (Resume brings it back)`);
-        if (matchAny(cfg.reportOn, name)) ctx.report(`[session refresh] ${name}: parked after ${cfg.parked[name].idleH} h idle (handoff ${hand.replace(HOME, '~')}).`);
-        journal(null); running = null; return { ok: true, parked: true };
+        if (matchAny(cfg.reportOn, name)) safe(name, 'the report', () => ctx.report(`[session refresh] ${name}: parked after ${cfg.parked[name].idleH} h idle (handoff ${hand.replace(HOME, '~')}).`));
+        unstick(s); journal(null); running = null; return { ok: true, parked: true };
       }
-      const loop = loopInfo(s), kids = descendants(s.pid) || [];
-      // 2. the new session, next to the old one
+      const loop = loopInfo(s), kids = descendants(s.pid) || []; if (P) J.loop = loop;
+      // 2. the new session, next to the old one (in the journal before it exists, or a restart now would leave a second one that nobody knows)
+      if (!isH) newSid = crypto.randomUUID();
       step('start');
       if (isH) {
         await ctx.sendToSession(s.sid, '/title ' + name + ' · before refresh ' + dayKey()); renamed = true; await sleep(4000);
         const r = await ctx.spawnHermes({ cwd: newCwd, name, session: tmuxSess });
         if (!r || !r.ok) return fail('Hermes did not start: ' + ((r && r.err) || ''));
-        newPane = r.id;
+        newPane = r.id; step('start');
         if (r.title !== name) return fail('the new Hermes session got another name: ' + r.title);
         for (let i = 0; i < 30 && !newSid; i++) { await sleep(2000); newSid = ctx.hermes.sidOf(newPane); }
         if (!newSid) return fail('the new Hermes session never showed up');
       } else {
-        newSid = crypto.randomUUID();
         const base = `--dangerously-skip-permissions --session-id ${newSid} -n ${q1(name)}`;
         const cmd = eng.ollama ? `exec ollama launch claude --model ${eng.ollama} -- ${base}`
           : `exec claude ${base} --remote-control ${q1(name)}${eng.model ? ' --model ' + eng.model : ''}${xargs(name)}${hookArgs(name)}`;
         const p = await ctx.panes.spawnPane({ session: tmuxSess, cwd: newCwd, title: oldWin, shell: ctx.loginShell(), args: ['-l', '-i', '-c', cmd], env: { COLORTERM: 'truecolor', TERM_PROGRAM: 'ClaudeMesh' } });
         if (!p) return fail('tmux could not open a pane');
-        newPane = p.id;
+        newPane = p.id; step('start');
       }
-      let ns = null; for (let i = 0; i < 45; i++) { await sleep(2000); ns = live(newSid); if (ns && ns.health === 'idle') break; }
+      let ns = null; for (let i = 0; i < 45; i++) { await sleep(2000); ns = live(newSid) || ns; if (ns && ns.health === 'idle') break; }
       if (!ns) return fail('the new session never appeared');
+      newPid = ns.pid;
       await sleep(3000);
       // 3. load only
       let card = null;
@@ -646,48 +1048,81 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
         let rc = rcState(newSid);
         if (!rc.ok) { log(`WARN  ${name}: remote control not connected yet; turning it on`); await ctx.sendToSession(newSid, '/remote-control'); await sleep(15000); rc = rcState(newSid); }
         log(rc.ok ? `CHECK ${name}: remote control on` : `WARN  ${name}: remote control did not connect (${rc.why}); the daily audit retries it`);
-        if (!rc.ok && ctx.alert) ctx.alert(`${name}: remote control is off`, 'It will not show in the Claude app. Run /remote-control in that session (the daily audit retries it).');
+        if (!rc.ok) tell(name, 'rc', `${name}: remote control is off`, 'It will not show in the Claude app. Run /remote-control in that session (the daily audit retries it).');
       }
       if (opt.dry) {                       // rehearsal: close the new one, the old one stays exactly as it was
-        await dropNew();
+        const d = await undo('the rehearsal passed', {}), plain = d.keep === 'old' && !d.later; if (d.keep === 'old') await draftBack();
         journal(null);
-        log(`DRY   ${name}: rehearsal passed in ${Math.round((Date.now() - t0) / 1000)}s; new session closed, old one kept; handoff ${hand.replace(HOME, '~')}`);
+        log(`DRY   ${name}: rehearsal passed in ${Math.round((Date.now() - t0) / 1000)}s; ${plain ? 'new session closed, old one kept' : 'see the line above'}; handoff ${hand.replace(HOME, '~')}`);
         running = null; return { ok: true, dry: true, checked: v.n, retried: v.retried, questions: v.qs, handoff: hand };
       }
-      // 5. go
-      step('continue');
-      await ctx.sendToSession(newSid, 'Verified. You are now the live session: continue where the previous session left off.' + (ex.after ? ' ' + ex.after : ''));
-      if (loop) { await sleep(20000); for (let i = 0; i < 60 && live(newSid) && live(newSid).health === 'working'; i++) await sleep(5000);
-        await ctx.sendToSession(newSid, loop.prompt); log(`LOOP  ${name}: re-armed (${loop.prompt.slice(0, 80)})`); watchTick(name, newSid, Date.now()); }
-      // 6. everything that pointed at the old one now points at the new one
-      step('move');
-      cfg.alias[newSid] = cfg.alias[s.sid] || s.sid; cfg.prev[newSid] = s.sid;
-      cfg.last[name] = { at: Date.now(), from: s.sid, to: newSid, why, secs: Math.round((Date.now() - t0) / 1000), handoff: hand, checked: v.n };
-      try { const L = LINEAGE.record(FALLBACK, { name, machine: MACHINE, from: s.sid, to: newSid, why }); cfg.last[name].lid = L.lid; cfg.last[name].gen = L.gen; linAt = 0; } catch (e) { log(`WARN  ${name}: lineage not recorded: ${e.message}`); }
-      save(); ctx.remap(s.sid, newSid); keepers(name, s.sid, newSid);
-      step('close'); archive(s);
-      const still = jobsOf(s).filter(j => j.kind !== 'tmux job');            // tmux jobs live in their own panes: closing the session doesn't touch them
-      if (still.length) {                 // closing it would end its jobs: it stays open (idle) and is closed once they have finished
-        cfg.pendingClose = cfg.pendingClose || {}; cfg.pendingClose[s.sid] = { name, isH, pane: s.pane, newSid, since: Date.now() }; save();
-        log(`HOLD  ${name}: old session kept open until its ${still.length} job(s) finish (never killed):\n${jobList(still)}`);
+      // 5. the hand-over. Who gets the proven hand-over: protected sessions (or all, with proveFor "all"). Every other session
+      //    is handed over exactly as before 2026-12-24: go-ahead, its loop re-armed 20 s later, then move, then the old one closed.
+      const g5 = await guardNow(s, 'handover'); if (g5) return fail(g5.why + ' (seen just before the hand-over)', { held: true });   // the session as it is NOW, not as it was when the refresh started
+      J.hand = hand; J.checked = v.n;
+      const goText = 'Verified. You are now the live session: continue where the previous session left off.' + (rem.length ? ' First set again the reminders listed in section 5 of the handoff.' : '') + (ex.after ? ' ' + ex.after : '');
+      if (!P) {
+        step('continue');
+        const go = await ctx.sendToSession(newSid, goText);
+        if (go && go.ok === false) return fail('the go-ahead could not be sent to the new session: ' + (go.err || ''));
+        handed = true;
+        if (loop) { await sleep(20000); for (let i = 0; i < 60 && live(newSid) && live(newSid).health === 'working'; i++) await sleep(5000);
+          await ctx.sendToSession(newSid, loop.prompt); log(`LOOP  ${name}: re-armed (${loop.prompt.slice(0, 80)})`); watchTick(name, newSid, Date.now()); }
+        // 6. everything that pointed at the old one now points at the new one; then the old one is closed
+        moveTo();
+        step('close'); archive(s);
+        try {
+          const still = jobsOf(s).filter(j => j.kind !== 'tmux job');            // tmux jobs live in their own panes: closing the session doesn't touch them
+          if (still.length) {                 // closing it would end its jobs: it stays open (idle) and is closed once they have finished
+            cfg.pendingClose = cfg.pendingClose || {}; cfg.pendingClose[s.sid] = { name, isH, pane: s.pane, newSid, since: Date.now() }; save();
+            log(`HOLD  ${name}: old session kept open until its ${still.length} job(s) finish (never killed):\n${jobList(still)}`);
+          } else {
+            await ctx.sendToSession(s.sid, isH ? '/quit' : '/exit');
+            await sleep(12000);
+            if (ctx.panes.has(s.pane)) ctx.tmux(['kill-pane', '-t', s.pane]);
+            if (isH) ctx.hermes.forget(s.pane);
+            await sleep(5000); strays(name, s, kids, newSid);
+          }
+        } catch (e) {
+          log(`ERR   ${name}: the old session could not be closed (${String(e && e.message || e).slice(0, 120)}); it may still be open next to the new one`);
+          tell(name, 'warn', `Session refresh: close the old ${name}`, `The new session is live, but closing the old one failed. If two sessions named ${name} are open, close the older one in Mesh. Log: ${LOG.replace(HOME, '~')}`);
+        }
       } else {
-        await ctx.sendToSession(s.sid, isH ? '/quit' : '/exit');
-        await sleep(12000);
-        if (ctx.panes.has(s.pane)) ctx.tmux(['kill-pane', '-t', s.pane]);
-        if (isH) ctx.hermes.forget(s.pane);
-        await sleep(5000); strays(name, s, kids, newSid);
+        // The proven hand-over (2026-12-24). Before the go-ahead: the handoff is still the file the new session loaded, and
+        // the old session did nothing after writing it. After it: the old one stays alive and untouched until the new one has
+        // completed a first real turn. Rules from the go-ahead on: Mesh never closes both; the new one is closed only when the
+        // old one is alive, idle and still the same process, and never in the middle of its turn; in doubt both stay, one alert.
+        let handNow = null; try { handNow = fs.readFileSync(hand, 'utf8'); } catch { }
+        if (handNow == null || sha(handNow) !== handSha) return fail('the handoff changed after the new session loaded it');
+        const oldWorked = oldWorkedSince(kind, s.sid, handSeen), ow = await oldWorked();
+        if (ow) return fail(ow + ', so its handoff is no longer current');
+        J.contAt = Date.now();
+        if (!step('continue')) return fail('its journal could not be written, so a restart during the hand-over could not be settled');
+        wentLive = true;                    // from here on it may know: a send that reports an error may have typed it all the same
+        const go = await ctx.sendToSession(newSid, goText);
+        if (go && go.ok === false) return fail('the go-ahead could not be sent to the new session: ' + (go.err || ''));
+        step('prove');
+        const pv = await prove(kind, newSid, J.contAt, proveMsOf(name), oldWorked);
+        if (!pv.ok) return fail(`the new session did not prove itself after the go-ahead: ${pv.why}`, { stuck: pv.stuck });
+        log(`PROVE ${name}: ${pv.how}; the old session is closed now`);
+        handed = true;
+        moveTo();
+        step('close'); archive(s);
+        if (!await closeOld({ name, isH, sid: s.sid, pane: s.pane, pid: s.pid, newSid, newPane, newPid, kids, s, j: J })) { const w = 'the new session ended right after its proof'; countFail(w, { said: true }); if (live(s.sid)) await draftBack(); journal(null); running = null; return { ok: false, err: w }; }
+        await rearm(J);
       }
       log(`DONE  ${name}: ${s.sid.slice(0, 13)} → ${newSid.slice(0, 13)} in ${cfg.last[name].secs}s; handoff ${hand.replace(HOME, '~')}`);
       for (const n of ALIAS.names(name)) try { fs.unlinkSync(reqFile(n)); log(`REQ   ${name}: refresh request file removed`); } catch { }       // any successful refresh answers a pending request
       journal(null);
       if (draft) {                        // the box of the new session gets the unsent text back, not sent
         for (let i = 0; i < 120 && live(newSid) && live(newSid).health === 'working'; i++) await sleep(5000);
-        const ok = await restoreDraft(newPane, draft.text, { kind: isH ? 'hermes' : 'claude' }).catch(() => false);
+        const ok = !(P && asking(live(newSid))) && await restoreDraft(newPane, draft.text, { kind: isH ? 'hermes' : 'claude' }).catch(() => false);
         log(`DRAFT ${name}: ${ok ? 'unsent text restored into the new session (not sent)' : 'restore failed; the text is kept at ' + draft.file.replace(HOME, '~')}`);
-        if (!ok) ctx.alert(`Session refresh: ${name} unsent text not restored`, `Your unsent text is saved at ${draft.file.replace(HOME, '~')}. Paste it back yourself.`);
+        if (!ok) tell(name, 'draft', `Session refresh: ${name} unsent text not restored`, `Your unsent text is saved at ${draft.file.replace(HOME, '~')}. Paste it back yourself.`);
         if (ok) try { fs.renameSync(draft.file, draft.file.replace(/\.txt$/, `-restored-${dayKey()}.txt`)); } catch { }
       }
-      if (matchAny(cfg.reportOn, name)) ctx.report(`[session refresh] ${name}: refreshed (${why}), ${v.n}/${v.n} verification answers correct, handoff ${hand.replace(HOME, '~')}.${loop ? ' Loop re-armed; the next tick is being watched.' : ''}`);
+      unstick(s);                         // a refresh that worked clears the count of failed attempts
+      if (matchAny(cfg.reportOn, name)) safe(name, 'the report', () => ctx.report(`[session refresh] ${name}: refreshed (${why}), ${v.n}/${v.n} verification answers correct, handoff ${hand.replace(HOME, '~')}.${!loop ? '' : (cfg.loopDue || {})[newSid] ? ' Its loop starts when the old session is closed.' : ' Loop re-armed; the next tick is being watched.'}`));
       running = null;
       return { ok: true, sid: newSid };
     } catch (e) { return fail('error: ' + String(e && e.message || e).slice(0, 160)); }
@@ -712,7 +1147,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
   // after the swap: two live sessions with one name, or processes the old session left behind
   function strays(name, old, kids, newSid) {
     const dup = local().filter(x => x.name === name && x.sid !== newSid);
-    if (dup.length) { log(`STRAY ${name}: ${dup.length} other live session(s) with this name (${dup.map(x => x.sid.slice(0, 8)).join(', ')}): left running, check them`); ctx.alert(`Duplicate session after refresh: ${name}`, 'Two sessions now share this name. Close the extra one in Mesh. Log: ' + LOG.replace(HOME, '~')); }
+    if (dup.length) { log(`STRAY ${name}: ${dup.length} other live session(s) with this name (${dup.map(x => x.sid.slice(0, 8)).join(', ')}): left running, check them`); tell(name, 'duplicate', `Duplicate session after refresh: ${name}`, 'Two sessions now share this name. Close the extra one in Mesh. Log: ' + LOG.replace(HOME, '~')); }
     const alive = kids.filter(k => { try { process.kill(k.pid, 0); return true; } catch { return false; } });
     for (const k of alive) {
       const idleHelper = /^(\S*\/)?(tail|sleep|caffeinate|watch|less|cat)\b/.test(k.cmd) && k.cpu < 1;
@@ -730,7 +1165,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
         if (ok) { log(`TICK  ${name}: the loop ran a tick and scheduled the next one`); if (matchAny(cfg.reportOn, name)) ctx.report(`[session refresh] ${name}: its loop ran its first tick in the new session and scheduled the next one.`); return; }
       }
       log(`TICK  ${name}: no loop tick within 40 minutes`);
-      ctx.alert(`Loop not running after refresh: ${name}`, 'Open the session in Mesh and check its /loop. Log: ' + LOG.replace(HOME, '~'));
+      tell(name, 'loop', `Loop not running after refresh: ${name}`, 'Open the session in Mesh and check its /loop. Log: ' + LOG.replace(HOME, '~'));
     })();
   }
 
@@ -771,7 +1206,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
       const cap = s.ctx > lim ? lim : (s.ctx > loopLim && loopInfo(s)) ? loopLim : 0;
       if (cap && last && last.to === s.sid && last.startCtx && s.ctx - last.startCtx < cap / 2) {
         if ((cfg.floorWarned || (cfg.floorWarned = {}))[s.name] !== dayKey()) { cfg.floorWarned[s.name] = dayKey(); save();
-          ctx.alert(`Session refresh can't shrink ${s.name}`, `it started at ${Math.round(last.startCtx / 1e3)}K right after its last refresh (its rulebook in the handoff's section 0), so a refresh at the ${Math.round(cap / 1e3)}K cap would loop. Trim section 0 or raise its cap; nightly refreshes continue.`);
+          tell(s.name, 'floor', `Session refresh can't shrink ${s.name}`, `it started at ${Math.round(last.startCtx / 1e3)}K right after its last refresh (its rulebook in the handoff's section 0), so a refresh at the ${Math.round(cap / 1e3)}K cap would loop. Trim section 0 or raise its cap; nightly refreshes continue.`);
           log(`FLOOR ${s.name}: started ${Math.round(last.startCtx / 1e3)}K, now ${Math.round(s.ctx / 1e3)}K, cap ${Math.round(cap / 1e3)}K: no cap refresh`); }
         return null;
       }
@@ -781,28 +1216,81 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     if (days.length >= 3) { const normal = days[Math.floor(days.length / 2)]; if (s.todayTok > Math.max(3 * normal, 50e6)) return `${Math.round(s.todayTok / 1e6)}M tokens today (normal ${Math.round(normal / 1e6)}M)`; }
     return null;
   }
-  // a refresh that a crash or restart cut short (journal left behind): roll back before "continue", finish after it
+  // A refresh that a crash or restart cut short (journal left behind). Before the hand-over: rolled back (the new session
+  // is closed, the old one kept). Cut short during the hand-over ("continue", "prove"): the proof decides, the same way as in
+  // a normal run. After it: the move and close steps are finished.
+  // (2026-12-24) The journal's pane id alone never closes a pane: tmux gives pane ids out again after it restarts, so after
+  // a reboot the remembered id can be another session's pane. The new session's pane is closed only when it is proven to be
+  // that session (it is in the snapshot under its id, or the pane's start command names its id).
+  const paneIs = (pane, sid, isH) => { try { return isH ? ctx.hermes.sidOf(pane) === sid : (ctx.tmux(['display', '-p', '-t', pane, '#{pane_start_command}']) || '').includes(sid); } catch { return false; } };
+  let recovering = false, journalLooks = 0, emptyLooks = 0;
   async function recover() {
-    let j; try { j = JSON.parse(fs.readFileSync(JOURNAL, 'utf8')); } catch { return; }
-    if (!local().length) return false;                                   // wait for the first snapshot
-    journal(null);
-    const before = ['handoff', 'start', 'load', 'verify'].includes(j.step), old = live(j.oldSid), neu = j.newSid && live(j.newSid);
-    log(`RECOV ${j.name}: refresh was interrupted at "${j.step}" (${new Date(j.at).toLocaleString('sv-SE')}); ${before ? 'rolling back' : 'finishing it'}`);
-    if (before) {
-      if (j.newPane) { ctx.tmux(['kill-pane', '-t', j.newPane]); if (j.isH) ctx.hermes.forget(j.newPane); }
-      if (j.isH && j.renamed && old) { await sleep(2000); await ctx.sendToSession(j.oldSid, '/title ' + j.name); }
-      if (j.draft && old && fs.existsSync(j.draft) && !draftText(old)) await restoreDraft(old.kind === 'hermes' ? (old.hermesPane || old.pane) : old.pane, fs.readFileSync(j.draft, 'utf8').trim(), old).catch(() => { });
-      ctx.alert(`Session refresh rolled back: ${j.name}`, `Mesh restarted during its refresh (step "${j.step}"). The new session was closed; the old one keeps running.`);
-    } else if (neu) {
-      cfg.alias[j.newSid] = cfg.alias[j.oldSid] || j.oldSid; cfg.prev[j.newSid] = j.oldSid; save();
-      try { LINEAGE.record(FALLBACK, { name: j.name, machine: MACHINE, from: j.oldSid, to: j.newSid, why: 'finished after a restart' }); linAt = 0; } catch { }
-      ctx.remap(j.oldSid, j.newSid); keepers(j.name, j.oldSid, j.newSid);
-      if (old) { archive(old); await ctx.sendToSession(j.oldSid, j.isH ? '/quit' : '/exit'); await sleep(12000);
-        if (old.pane && ctx.panes.has(old.pane)) ctx.tmux(['kill-pane', '-t', old.pane]); if (j.isH && old.pane) ctx.hermes.forget(old.pane); }
-      if (j.draft && fs.existsSync(j.draft) && j.newPane) await restoreDraft(j.newPane, fs.readFileSync(j.draft, 'utf8').trim(), { kind: j.isH ? 'hermes' : 'claude' }).catch(() => { });
-      ctx.alert(`Session refresh finished after a restart: ${j.name}`, 'Mesh restarted after the new session was already live; the move and close steps were finished.');
+    if (recovering) return false;                                        // one recovery at a time (a tick can come while one runs)
+    let j = null; const at = ` Log: ${LOG.replace(HOME, '~')}`;
+    try { j = JSON.parse(fs.readFileSync(JOURNAL, 'utf8')); if (!j || !j.name || !j.oldSid || !j.step) throw new Error('it is not complete'); }
+    catch (e) {
+      if (e.code === 'ENOENT') return;                                   // no refresh was cut short
+      if (e.code && ++journalLooks < 10) return false;                   // cannot be read right now: tried again every minute
+      try { fs.renameSync(JOURNAL, JOURNAL + '.bad'); } catch { }
+      log(`ERR   the journal of a refresh that a restart cut short cannot be read (${String(e.message || e).slice(0, 80)}); nothing was closed`);
+      tell('Mesh', 'warn', 'Session refresh: look for two copies of a session', `Mesh restarted during a refresh and its journal cannot be read, so it is not known which session it was and nothing was closed. If two sessions with one name are open, keep the one with the current work and close the other.${at}`);
+      return;
     }
-    log(`RECOV ${j.name}: done`);
+    if (!local().length && !(proves(j.name) && ++emptyLooks > 10)) return false;      // wait for the first snapshot; a protected session is settled after 10 minutes without any session, or nobody would hear that it is not running
+    recovering = true;
+    running = { name: j.name, step: 'recover' };                         // nothing else starts until this is settled
+    const P = proves(j.name) || j.step === 'prove';
+    // the journal stays until the recovery is settled: a second restart in the middle of it recovers again (2026-12-24)
+    try {
+      const kind = j.isH ? 'hermes' : 'claude', early = ['handoff', 'start', 'load', 'verify'].includes(j.step), told = P && ['continue', 'prove'].includes(j.step);
+      const sameBoot = j.at > Date.now() - os.uptime() * 1000;           // after a reboot the process ids of the journal belong to somebody else
+      const old = { sid: j.oldSid, pid: sameBoot ? j.oldPid : 0 }, neu = { sid: j.newSid, pid: sameBoot ? j.newPid : 0 };
+      const idPane = () => { const n = j.newSid && live(j.newSid); return n ? n.pane : (j.newPane && j.newSid && !local().some(x => x.pane === j.newPane) && paneIs(j.newPane, j.newSid, j.isH) ? j.newPane : null); };
+      // d: which one stays, as in settle(). A session that is not protected: as before 2026-12-24, the step alone decides.
+      let d = { keep: early ? 'old' : 'new' }, note = '', pv = null;
+      if (P) {
+        // after a reboot the window reopens the sessions one by one: nothing is decided before both are there (at most 10 min)
+        for (let i = 0; i < 120 && (early || neu.sid) && !(live(old.sid) && (!neu.sid || live(neu.sid))); i++) await sleep(5000);
+        if (told) { const since = j.contAt || j.at; pv = await prove(kind, j.newSid, since, proveMsOf(j.name), oldWorkedSince(kind, j.oldSid, since)); note = pv.ok ? pv.how : pv.why; }
+        if (early || (pv && !pv.ok)) d = await settle(j.name, old, neu, { told, stuck: pv && pv.stuck });
+        else if (j.newSid && await gone(neu)) { d = { keep: await gone(old) ? 'none' : 'old' }; note = 'the new session is not running any more'; }
+        if (j.isH) d.later = false;
+      }
+      const back = d.keep === 'old' && !d.later, what = `Mesh restarted during its refresh (step "${j.step}"${note ? ': ' + note : ''})`;
+      log(`RECOV ${j.name}: refresh was interrupted at "${j.step}" (${new Date(j.at).toLocaleString('sv-SE')}); ${d.keep === 'both' ? 'keeping both' : back ? 'rolling back' : d.keep === 'new' && !early ? 'finishing it' : 'nothing is closed'}${note ? ' (' + note + ')' : ''}`);
+      if (back) {
+        const newPane = idPane() || (P && j.newSid && !await gone(neu) ? idPane() : null), od = live(j.oldSid);      // (missing from one look: found again)
+        if (newPane) { ctx.tmux(['kill-pane', '-t', newPane]); if (j.isH) ctx.hermes.forget(newPane); }
+        else if (j.newPane && !(j.newSid && live(j.newSid))) log(`WARN  ${j.name}: the new session's pane (${j.newPane} before the restart) could not be identified, so no pane was closed; if a second "${j.name}" is open, close the newer one`);
+        if (P && !early && !told) moveBack(j.name, j.oldSid, j.newSid);
+        if (j.isH && j.renamed && od) { await sleep(2000); await ctx.sendToSession(j.oldSid, '/title ' + j.name); }
+        if (j.draft && od && fs.existsSync(j.draft) && !draftText(od) && !(P && asking(od))) await restoreDraft(od.kind === 'hermes' ? (od.hermesPane || od.pane) : od.pane, fs.readFileSync(j.draft, 'utf8').trim(), od).catch(() => { });
+        tell(j.name, 'rollback', `Session refresh rolled back: ${j.name}`, `${what}. ${newPane ? 'The new session was closed' : 'No new session was closed'}; ${live(j.oldSid) ? 'the old one keeps running' : 'the old one is not running here right now: reopen it from the session list'}.${await workedNote(j)}`);
+      } else if (d.keep === 'new' && !early) {
+        const nw = live(j.newSid), od = live(j.oldSid);
+        if (nw || (P && j.newSid)) {
+          if (P) { j.step = 'close'; journal(j); }                         // decided: another restart from here on does not ask for the proof again
+          cfg.alias[j.newSid] = cfg.alias[j.oldSid] || j.oldSid; cfg.prev[j.newSid] = j.oldSid;
+          if (!(cfg.last[j.name] && cfg.last[j.name].to === j.newSid)) cfg.last[j.name] = { at: Date.now(), from: j.oldSid, to: j.newSid, why: 'finished after a restart', secs: 0, handoff: j.hand || canonical(j.name), checked: j.checked || 0 };
+          save(); try { fs.unlinkSync(reqFile(j.name)); } catch { }
+          try { LINEAGE.record(FALLBACK, { name: j.name, machine: MACHINE, from: j.oldSid, to: j.newSid, why: 'finished after a restart' }); linAt = 0; } catch { }
+          safe(j.name, 'moving its colour, group and fallback state', () => ctx.remap(j.oldSid, j.newSid)); safe(j.name, 'updating its keeper scripts', () => keepers(j.name, j.oldSid, j.newSid));
+          let ok = true; if (od) archive(od);
+          if (P && pv && !pv.ok) { warnKept(d, j, what, true); ok = false; }        // the old one is gone and the new one did not prove itself
+          else if (P) ok = await closeOld({ name: j.name, isH: j.isH, sid: j.oldSid, pane: od && od.pane, pid: old.pid, newSid: j.newSid, newPane: nw && nw.pane, newPid: neu.pid, j });
+          else if (od) { await ctx.sendToSession(j.oldSid, j.isH ? '/quit' : '/exit'); await sleep(12000);
+            const op = (live(j.oldSid) || {}).pane; if (op && ctx.panes.has(op)) ctx.tmux(['kill-pane', '-t', op]); if (j.isH && od.pane) ctx.hermes.forget(od.pane); }
+          if (P && live(j.newSid)) await rearm(j);
+          if (j.draft && fs.existsSync(j.draft) && nw && nw.pane && live(j.newSid)) {
+            const put = !(P && asking(live(j.newSid))) && await restoreDraft(nw.pane, fs.readFileSync(j.draft, 'utf8').trim(), { kind }).catch(() => false);
+            if (P && !put) tell(j.name, 'draft', `Session refresh: ${j.name} unsent text not restored`, `Your unsent text is saved at ${j.draft.replace(HOME, '~')}. Paste it back yourself.`); }
+          if (ok) tell(j.name, 'recovered', `Session refresh finished after a restart: ${j.name}`, 'Mesh restarted after the new session was already live; the move and close steps were finished.');
+        }
+      } else warnKept(d, j, what, told);
+      log(`RECOV ${j.name}: done`);
+    } catch (e) { const w = String(e && e.message || e).slice(0, 160); log(`ERR   recover ${j.name}: ${w}`);
+      if (P) tell(j.name, 'warn', `Session refresh: check ${j.name}`, `Mesh restarted during its refresh and could not settle it (${w}). If two sessions named ${j.name} are open, keep the one with the current work.${at}`); }
+    finally { journal(null); running = null; recovering = false; }
     return true;
   }
   let recovered = false;
@@ -814,6 +1302,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
   const KEEP_DEFAULT = 'Keep only: open tasks and what each waits for, decisions from this conversation that are in no file, running jobs and their ids, and the file paths you work with. Rules and state that are already in files are named by path.';
   async function compactFallback(s, now = Date.now()) {
     const cf = LOCAL_NOW().compactFallback; if (!cf || !cf.enabled || !cfg.enabled || running) return null;
+    { const pr = protectOf(s.name); if (pr && (!pr.compact || await guardNow(s))) return null; }      // a protected session is never compacted from outside, unless its settings allow it, and then never while it is held
     if (!s.pane || s.kind === 'hermes' || !s.ctx || s.health !== 'idle' || s.status === 'busy') return null;
     if ((cf.skip || []).some(p => { try { const re = new RegExp(p, 'i'); return ALIAS.any(s.name, n => re.test(n)); } catch { return false; } })) return null;
     const capFor = (LOCAL_NOW().ctxCapFor || {})[s.name] || cfg.ctxCapFor[s.name];
@@ -825,7 +1314,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     if (modeOf(s.name) === 'exclude') why = 'excluded from refresh';
     else { const busy = busyOf(s.name, now); if (busy && !(busy.valve && s.ctxMax && s.ctx >= 0.9 * s.ctxMax)) why = 'inside its working hours until ' + busy.until; else why = blocker(s, false, true); }
     if (!why) return null;                                                    // the refresh can run: it wins
-    if (/middle of a turn|waiting for your input|typing in Mesh|input box is on sub-agent|loop ticks within/.test(why)) return null;   // working now, or the box is not the main conversation's
+    if (/middle of a turn|waiting for your input|typing in Mesh|input box is on sub-agent|loop ticks within|being resumed/.test(why)) return null;   // working now, or the box is not the main conversation's
     if (draftText(s)) return null;                                            // never over unsent text
     (cfg.compactAt || (cfg.compactAt = {}))[s.name] = now; save();
     log(`COMPACT ${s.name}: ${Math.round(s.ctx / 1e3)}K over the ${Math.round(cap / 1e3)}K cap, refresh blocked (${why})`);
@@ -833,26 +1322,48 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     if (r && r.ok === false) { delete cfg.compactAt[s.name]; save(); log(`WARN  ${s.name}: compact not sent (${r.err || 'send failed'})`); return null; }
     return why;
   }
+  // a remembered session is given up only after 10 looks in a row without it (one a minute); one look can miss a live one
+  const lost = (rec, key, sid) => { if (!local().length) return false; rec[key] = live(sid) ? 0 : (rec[key] || 0) + 1; return rec[key] >= 10; };
   async function tick() {
     if (!recovered) { const r = await recover(); if (r === false) return; recovered = true; }
+    protMap();                                                             // settings that cannot be read are reported now, not at the first refresh that would need them
     const now = Date.now(), today = dayKey();
     for (const s of local()) if (named(s)) {
       const t = cfg.tok[s.name] || (cfg.tok[s.name] = {}); t[today] = Math.max(t[today] || 0, s.todayTok || 0);
       for (const d of Object.keys(t)) if (d < dayKey(new Date(now - 10 * 864e5))) delete t[d];
     }
     pruneArchive();
-    for (const [sid, h] of Object.entries(cfg.pendingClose || {})) {      // old sessions held open for their jobs
-      const o = live(sid); if (!o) { delete cfg.pendingClose[sid]; continue; }
-      if (jobsOf(o).some(j => j.kind !== 'tmux job') || o.health === 'working') continue;
+    for (const [sid, h] of Object.entries(cfg.pendingClose || {})) {      // sessions held open until their jobs or their turn end; h.newSid: the one that stays
+      const oldLost = lost(h, 'missOld', sid), newLost = h.prove && lost(h, 'missNew', h.newSid), o = live(sid);
+      if (oldLost) { delete cfg.pendingClose[sid]; continue; }
+      if (newLost) {                                                      // a protected session: the last one is never closed
+        delete cfg.pendingClose[sid]; save(); log(`KEEP  ${h.name}: the other session ${String(h.newSid).slice(0, 13)} is gone, so ${sid.slice(0, 13)} stays open`);
+        if (cfg.prev[h.newSid] === sid) moveBack(h.name, sid, h.newSid);
+        tell(h.name, 'warn', `Session refresh: check ${h.name}`, `Two sessions of this name were open and one waited to be closed. The other one (${h.newSid}) ended, so ${sid.slice(0, 13)} stays open and is the only one: look at it. Log: ${LOG.replace(HOME, '~')}`); continue; }
+      if (!o || jobsOf(o).some(j => j.kind !== 'tmux job') || o.health === 'working' || (h.prove && !(idleOf(o) && live(h.newSid) && !asking(live(h.newSid))))) continue;
       delete cfg.pendingClose[sid]; save();
-      log(`CLOSE ${h.name}: its jobs finished; closing the old session ${sid.slice(0, 13)} now`);
+      log(`CLOSE ${h.name}: ${h.prove ? 'it is idle; closing session' : 'its jobs finished; closing the old session'} ${sid.slice(0, 13)} now`);
       await ctx.sendToSession(sid, h.isH ? '/quit' : '/exit'); await sleep(12000);
-      if (h.pane && ctx.panes.has(h.pane)) ctx.tmux(['kill-pane', '-t', h.pane]); if (h.isH && h.pane) ctx.hermes.forget(h.pane);
+      if (h.prove && live(sid) && !idleOf(live(sid))) { cfg.pendingClose[sid] = h; save(); continue; }      // a message reached it in these seconds: its turn ends first
+      const op = (live(sid) || {}).pane;                                 // its pane as it is now, never a remembered id (tmux gives pane ids out again after it restarts)
+      if (op && ctx.panes.has(op)) ctx.tmux(['kill-pane', '-t', op]); if (h.isH && op) ctx.hermes.forget(op);
+      if (h.prove && !await gone({ sid, pid: o.pid })) { cfg.pendingClose[sid] = h; save(); }      // still there: looked at again at the next tick
     }
+    for (const [sid, l] of Object.entries(cfg.loopDue || {})) {            // the /loop of a session whose old copy was held open: started in the new one once the old one is closed
+      if (lost(l, 'miss', sid)) { delete cfg.loopDue[sid]; save(); continue; }                                    // the new one ended: the old one stays, and has it
+      if ((cfg.pendingClose || {})[l.oldSid] || live(l.oldSid) || !live(sid) || (!idleOf(live(sid)) && (l.wait = (l.wait || 0) + 1) < 10)) continue;
+      delete cfg.loopDue[sid]; save(); await rearm(l, () => { });
+    }
+    const u = cfg.unparking, ux = u && !unparkBusy && live(u.sid);         // a resume that a restart cut short: its session was never checked nor told to go on
+    if (ux && ux.pane && !atWork(ux) && cfg.parked[u.name]) { ctx.tmux(['kill-pane', '-t', ux.pane]); delete cfg.unparking; save(); log(`RECOV ${u.name}: a restart cut its resume short; the half-loaded session ${u.sid.slice(0, 13)} was closed and it is still parked: press Resume again`);
+      tell(u.name, 'warn', `Resume again: ${u.name}`, `Mesh restarted while it was being resumed. The half-loaded session was closed, nothing is lost and it is still parked: press Resume again.`); }
+    else if (u && !unparkBusy && (!cfg.parked[u.name] || lost(u, 'miss', u.sid))) { delete cfg.unparking; save(); }
     if (aliasVer !== ALIAS.version()) { aliasVer = ALIAS.version(); if (ALIAS.rekey(cfg, NAME_MAPS)) log('ALIAS settings moved to the shown session name'); }
     if (!cfg.enabled || running) { save(); return; }
     // parents first, then their sub-sessions (a child's parent takes it over in its handoff before the child is refreshed)
-    const list = local().filter(s => named(s) && modeOf(s.name) !== 'exclude').sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0));
+    for (const [n, b] of Object.entries(cfg.bothKept || {})) if ([lost(b, 'missOld', b.old), lost(b, 'missNew', b.neu)].includes(true)) { delete cfg.bothKept[n]; save(); log(`KEEP  ${n}: only one of the two kept sessions is left; automatic refresh tries may start again`); }
+    const heldOpen = n => Object.values(cfg.pendingClose || {}).some(h => h.prove && h.name === n);      // one of its two copies waits to be closed: the owner has been told, nothing is tried until then
+    const list = local().filter(s => named(s) && modeOf(s.name) !== 'exclude' && !(cfg.bothKept || {})[s.name] && !heldOpen(s.name)).sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0));   // two kept copies: nothing automatic until one is gone
     for (const s of list) {
       if ((cfg.flushSkip || {})[s.name] === today) continue;                                  // its flush went unconfirmed today
       if (s.parent && list.some(p => p.sid === s.parent && dueNightly(p, now))) continue;      // its parent goes first
@@ -877,22 +1388,29 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
       }
       // the key leaves out the changing context size, or every growth looks like a new reason and retries at once
       const k = s.name + '|' + (/^requested: /.test(why) ? 'request' : /^context /.test(why) ? 'context' : why), tried = cfg.tried[k] || 0;
-      if (now - tried < RETRY) continue;                                    // a blocked session is tried again every 30 minutes
+      if (now - tried < (protectOf(s.name) ? retryMinOf(s.name) * 60e3 : RETRY)) continue;   // a blocked session is tried again every 30 minutes (a protected one: every retryMin)
       cfg.tried[k] = now; save();
-      const r = await refresh(s, why, { force: /^context /.test(why) }); if (r.ok) return;   // only the context trigger refreshes despite running jobs
+      if (stopped(s)) continue;                                             // 3 failed attempts in a row: no more tries until the cause is gone or it is cleared
+      const r = await refresh(s, why, { force: /^context /.test(why) }); if (r.ok) return;   // only the context trigger refreshes despite running jobs (never a protected session: refresh-guard.js)
     }
     for (const s of local()) if (named(s)) { try { if (await compactFallback(s, now)) break; } catch (e) { log(`WARN  ${s.name}: compact fallback failed: ${e.message}`); } }   // one per tick
     // idle park: nobody used it for idleHours, nothing of it runs, no loop, no sub-sessions; Claude sessions only
     for (const s of list) {
       if (!idleFor(s, now) || s.parent || s.kind === 'hermes' || matchAny(cfg.noPark, s.name)) continue;
+      { const pr = protectOf(s.name); if (pr && !pr.park) continue; }     // a protected session is never parked, unless its settings allow it
       if (busyOf(s.name, now)) continue;                                 // never parked inside its working hours
       if (local().some(c => c.parent === s.sid) || draftText(s) || loopInfo(s) || jobsOf(s).length) continue;
       const k = s.name + '|park', tried = cfg.tried[k] || 0; if (now - tried < 6 * 3600e3) continue;
       cfg.tried[k] = now; save();
+      if (stopped(s)) continue;
       const idleH = Math.round(idleFor(s, now) / 3600e3);   // measured before the handoff turn, which counts as use
       const r = await refresh(s, `idle ${idleH} h`, { park: true, idleH }); if (r.ok) return;
     }
     for (const k of Object.keys(cfg.tried)) if (now - cfg.tried[k] > 864e5) delete cfg.tried[k];
+    if (local().length) {                                                  // records of sessions that are gone
+      for (const sid of Object.keys(cfg.stuck || {})) if (!live(sid) && now - (cfg.stuck[sid].at || 0) > 2 * 864e5) delete cfg.stuck[sid];
+      for (const sid of Object.keys(cfg.heldLog || {})) if (cfg.heldLog[sid].day !== today) delete cfg.heldLog[sid];
+    }
     save();
   }
   // how long nobody has used a session (no prompt or reply), when that is past idleHours; 0 otherwise or when unknown
@@ -900,11 +1418,22 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     const lu = s.lastUseAt || (s.sinceUse != null ? now - s.sinceUse * 1000 : 0); if (!lu || s.health !== 'idle') return 0;
     const d = now - lu; return d > (cfg.idleHours || 48) * 3600e3 ? d : 0;
   }
-  // a parked session comes back from its handoff as the next generation of its lineage (same name, folder, tmux session, model)
-  async function unpark(name) {
+  // a parked session comes back from its handoff as the next generation of its lineage (same name, folder, tmux session, model).
+  // (2026-12-24) Like a refresh, a resume is verified: the new session loads the handoff, answers questions about it, and
+  // only then becomes the session. A missing or empty handoff, or wrong answers: the new session is closed and the parked
+  // entry stays, so nothing is lost and it can be tried again. One resume at a time (two clicks used to start two sessions).
+  let unparkBusy = null;
+  async function unparkOne(name) {
+    if (unparkBusy) return { ok: false, err: `a parked session is being resumed right now (${unparkBusy}): try again when it is done` };
+    unparkBusy = String(name); try { return proves(ALIAS.display(name)) ? await unpark(name) : await unparkPlain(name); } finally { unparkBusy = null; }
+  }
+  // every session that is not protected (proveFor "protected"): resumed exactly as before 2026-12-24 (no verification)
+  async function unparkPlain(name) {
     name = ALIAS.display(name); const p = cfg.parked[name]; if (!p) return { ok: false, err: 'not parked: ' + name };
     if (local().some(x => x.name === name)) { delete cfg.parked[name]; save(); return { ok: false, err: 'a session with this name is already running' }; }
-    const newSid = crypto.randomUUID(), model = cfg.model[name] || p.model;
+    unparkBusy = name;
+    const fbm = ctx.modelFor && ctx.modelFor(name), set = cfg.model[name];
+    const newSid = crypto.randomUUID(), model = [fbm, set, p.model].find(m => m && OK_MODEL.test(m)) || null;
     const base = `--dangerously-skip-permissions --session-id ${newSid} -n ${q1(name)}`;
     const cmd = p.ollama ? `exec ollama launch claude --model ${p.ollama} -- ${base}` : `exec claude ${base} --remote-control ${q1(name)}${model ? ' --model ' + model : ''}${xargs(name)}${hookArgs(name)}`;
     const pane = await ctx.panes.spawnPane({ session: p.session || 'mesh', cwd: p.cwd || HOME, title: p.title || name, shell: ctx.loginShell(), args: ['-l', '-i', '-c', cmd], env: { COLORTERM: 'truecolor', TERM_PROGRAM: 'ClaudeMesh' } });
@@ -916,11 +1445,67 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     await ctx.sendToSession(newSid, `Read ${p.handoff} IN FULL (every line), then CLAUDE.md and the project's rule files. This session was parked after ${p.idleH} h idle (nothing was running) and the owner resumed it now: you are lineage ${L.lid}, generation ${L.gen}. Where your memory files disagree with the handoff, the handoff is newer and wins. Then say in two lines what this session is for and its open tasks, and wait for the owner.`);
     cfg.alias[newSid] = cfg.alias[p.sid] || p.sid; cfg.prev[newSid] = p.sid; delete cfg.parked[name];
     cfg.last[name] = { at: Date.now(), from: p.sid, to: newSid, why: 'resumed after idle park', secs: 0, handoff: p.handoff, checked: 0, lid: L.lid, gen: L.gen };
-    save(); ctx.remap(p.sid, newSid); keepers(name, p.sid, newSid);
+    save(); safe(name, 'moving its colour, group and fallback state', () => ctx.remap(p.sid, newSid)); safe(name, 'updating its keeper scripts', () => keepers(name, p.sid, newSid));
     log(`RESUM ${name}: ${p.sid.slice(0, 13)} → ${newSid.slice(0, 13)} from ${p.handoff.replace(HOME, '~')}`);
     return { ok: true, sid: newSid };
   }
-  setInterval(() => { tick().catch(e => log('ERR   tick: ' + e.message)); }, 60e3);
+  // a protected session (or all, with proveFor "all"): a verified resume, at most MAX_FAILS failed tries in a row, then one alert
+  async function unpark(name) {
+    name = ALIAS.display(name); const p = cfg.parked[name]; if (!p) return { ok: false, err: 'not parked: ' + name };
+    if (cfg.unparking && cfg.unparking.name === name) return { ok: false, err: 'its last resume was cut short by a restart and is cleaned up first: try again in a few minutes' };
+    const uf = (cfg.unparkFails || {})[name];
+    if (uf && uf.sid === p.sid && uf.n >= MAX_FAILS) return { ok: false, err: `resume stopped after ${MAX_FAILS} failed tries in a row (last: ${uf.last}); it stays parked. Fix the cause, then clear it (refresh setting clearStuck: "${name}")` };
+    if (local().some(x => x.name === name)) { delete cfg.parked[name]; save(); return { ok: false, err: 'a session with this name is already running' }; }
+    unparkBusy = name;                    // (the name the session will show under: blocker() keeps every trigger away from it meanwhile)
+    let handText = ''; try { handText = fs.readFileSync(p.handoff, 'utf8'); } catch { }
+    if (/^Handoff moved to /.test(handText) || bodyOf(handText).length < 200) {
+      log(`FAIL  ${name}: not resumed: its handoff ${String(p.handoff).replace(HOME, '~')} is missing or empty; nothing was started, it stays parked`);
+      return { ok: false, err: `its handoff is missing or empty (${String(p.handoff).replace(HOME, '~')}): nothing was started and it stays parked. Its last conversation is still on disk (session ${String(p.sid).slice(0, 13)})` };
+    }
+    if (p.sha && p.sha !== sha(handText)) log(`NOTE  ${name}: its handoff changed while it was parked; the resumed session is verified against the file as it is now`);
+    const fbm = ctx.modelFor && ctx.modelFor(name), set = cfg.model[name];
+    const newSid = crypto.randomUUID(), model = [fbm, set, p.model].find(m => m && OK_MODEL.test(m)) || null;   // a fallback in force, else the model set for it, else the one it was parked on
+    const base = `--dangerously-skip-permissions --session-id ${newSid} -n ${q1(name)}`;
+    const cmd = p.ollama ? `exec ollama launch claude --model ${p.ollama} -- ${base}` : `exec claude ${base} --remote-control ${q1(name)}${model ? ' --model ' + model : ''}${xargs(name)}${hookArgs(name)}`;
+    cfg.unparking = { name, sid: newSid }; save();                         // written before it exists: a restart from here on is cleaned up by the tick
+    const pane = await ctx.panes.spawnPane({ session: p.session || 'mesh', cwd: p.cwd || HOME, title: p.title || name, shell: ctx.loginShell(), args: ['-l', '-i', '-c', cmd], env: { COLORTERM: 'truecolor', TERM_PROGRAM: 'ClaudeMesh' } });
+    if (!pane) { delete cfg.unparking; save(); return { ok: false, err: 'tmux could not open a pane' }; }
+    const drop = async what => {          // the new session is closed (a turn that a script's message started in it ends first, up to 10 min); the parked entry and its handoff stay as they are
+      for (let i = 0; i < 120 && atWork(live(newSid)); i++) await sleep(5000);
+      try { if (ctx.panes.has(pane.id)) ctx.tmux(['kill-pane', '-t', pane.id]); } catch { }
+      delete cfg.unparking;
+      const all = cfg.unparkFails || (cfg.unparkFails = {}), e = all[name] && all[name].sid === p.sid ? all[name] : { sid: p.sid, n: 0 };
+      e.n++; e.last = String(what).slice(0, 160); all[name] = e; save();
+      log(`FAIL  ${name}: not resumed: ${what}; the new session was closed and it stays parked (failed try ${e.n} of ${MAX_FAILS})`);
+      if (e.n >= MAX_FAILS) { log(`STOP  ${name}: ${MAX_FAILS} resume tries in a row failed; no more resumes until it is cleared`);
+        tell(name, 'stop', `Resume stopped: ${name}`, `${MAX_FAILS} resume tries in a row failed (last: ${what}). It stays parked and nothing is lost. Fix the cause, then clear it (refresh setting clearStuck "${name}"). Handoff: ${String(p.handoff).replace(HOME, '~')}. Log: ${LOG.replace(HOME, '~')}`); }
+      else tell(name, 'fail', `Resume failed: ${name}`, `${what}. It stays parked and nothing is lost: try Resume again (try ${e.n} of ${MAX_FAILS}). Handoff: ${String(p.handoff).replace(HOME, '~')}. Log: ${LOG.replace(HOME, '~')}`);
+      return { ok: false, err: what + ' (it stays parked)' };
+    };
+    try {
+      let ns = null; for (let i = 0; i < 45; i++) { await sleep(2000); ns = live(newSid); if (ns && ns.health === 'idle') break; }
+      if (!ns) return drop('the resumed session never appeared');
+      await sleep(3000);
+      const nonce = crypto.randomBytes(3).toString('hex').toUpperCase(), since = Date.now();
+      const sent = await ctx.sendToSession(newSid, `Read ${p.handoff} IN FULL (every line), then CLAUDE.md and the project's rule files. This session was parked after ${p.idleH} h idle (nothing was running) and the owner resumed it now. Where your memory files disagree with the handoff, the handoff is newer and wins. First only load them: don't run or change anything yet. Reply with the line REFRESH-LOADED-${nonce} when they are loaded; you will be asked a few questions.`);
+      if (sent && sent.ok === false) return drop('its first message could not be sent: ' + (sent.err || ''));
+      if (!await waitFor('claude', newSid, since, new RegExp('REFRESH-LOADED-' + nonce), 15 * 60e3)) return drop('the resumed session did not confirm it loaded the handoff');
+      const v = await verify(name, 'claude', newSid, handText, !!p.ollama, nonce, rulebookOf(handText), null);
+      if (!v.ok) return drop('verification failed: ' + (v.why || (v.bad || []).map(x => `Q${x.n} ${x.why}`).join('; ')));
+      if (local().some(x => x.sid === p.sid || (x.name === name && x.sid !== newSid))) {      // it came back another way meanwhile (a reboot reopened it): never two
+        if (ctx.panes.has(pane.id)) ctx.tmux(['kill-pane', '-t', pane.id]);
+        delete cfg.unparking; delete cfg.parked[name]; save(); log(`NOTE  ${name}: it came back another way while it was being resumed; the resumed copy ${newSid.slice(0, 13)} was closed`);
+        return { ok: false, err: 'a session with this name came back meanwhile: the resumed copy was closed' }; }
+      const L = LINEAGE.record(FALLBACK, { name, machine: MACHINE, from: p.sid, to: newSid, why: 'resumed after idle park', at: Date.now() }); linAt = 0;
+      cfg.alias[newSid] = cfg.alias[p.sid] || p.sid; cfg.prev[newSid] = p.sid; delete cfg.parked[name]; delete cfg.unparking; if (cfg.unparkFails) delete cfg.unparkFails[name];
+      cfg.last[name] = { at: Date.now(), from: p.sid, to: newSid, why: 'resumed after idle park', secs: 0, handoff: p.handoff, checked: v.n, lid: L.lid, gen: L.gen };
+      save(); safe(name, 'moving its colour, group and fallback state', () => ctx.remap(p.sid, newSid)); safe(name, 'updating its keeper scripts', () => keepers(name, p.sid, newSid));
+      log(`RESUM ${name}: ${p.sid.slice(0, 13)} → ${newSid.slice(0, 13)} from ${p.handoff.replace(HOME, '~')} (${v.n}/${v.n} answers correct${v.retried ? ' on the second try' : ''})`);
+      await ctx.sendToSession(newSid, `Verified. You are lineage ${L.lid}, generation ${L.gen}. Say in two lines what this session is for and its open tasks, and wait for the owner.`);
+      return { ok: true, sid: newSid };
+    } catch (e) { return cfg.parked[name] ? drop('error: ' + String(e && e.message || e).slice(0, 160)) : { ok: true, sid: newSid, warn: String(e && e.message || e).slice(0, 160) }; }
+  }
+  if (!ctx.manualTick) setInterval(() => { tick().catch(e => log('ERR   tick: ' + e.message)); }, 60e3);   // manualTick: a QA harness calls tick() itself
   try { migrateHandoffs(); } catch (e) { log('ERR   migrate: ' + e.message); }
 
   // what each main session owns: sub-sessions (Mesh links them by spawn or folder) and the scheduled jobs of its project
@@ -934,7 +1519,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
   return {
     settings: () => ({ enabled: cfg.enabled, time: cfg.time, sessions: cfg.sessions, notBefore: cfg.notBefore, last: cfg.last, running, log: LOG, fallback: FALLBACK,
       ctxCap: cfg.ctxCap, loopCap: cfg.loopCap, idleHours: cfg.idleHours, model: cfg.model, parked: Object.entries(cfg.parked || {}).map(([name, p]) => ({ name, at: p.at, idleH: p.idleH, handoff: p.handoff })),
-      list: local().filter(named).map(s => ({ sid: s.sid, name: s.name, kind: s.kind || 'claude', mode: modeOf(s.name), parent: s.parent || null, last: cfg.last[s.name] || null, ctx: s.ctxMax ? s.ctx / s.ctxMax : 0, ctxTok: s.ctx || 0, model: cfg.model[s.name] || null, cur: s.family || s.model || '', lineage: lineageOf(s.sid), why: blocker(s) })) }),
+      list: local().filter(named).map(s => ({ sid: s.sid, name: s.name, kind: s.kind || 'claude', mode: modeOf(s.name), parent: s.parent || null, last: cfg.last[s.name] || null, ctx: s.ctxMax ? s.ctx / s.ctxMax : 0, ctxTok: s.ctx || 0, model: cfg.model[s.name] || null, cur: s.family || s.model || '', lineage: lineageOf(s.sid), why: blocker(s, false, false, false, 'show'), protected: !!protectOf(s.name), asks: !!(protectOf(s.name) || {}).probe, stuck: ((cfg.stuck || {})[s.sid] || {}).stopped ? cfg.stuck[s.sid].n : 0 })), alerts: ALERTS }),
     set(p) {
       if (typeof p.enabled === 'boolean') { cfg.enabled = p.enabled; log(`SET   refresh ${p.enabled ? 'on' : 'off'}`); }
       if (/^\d{1,2}:\d{2}$/.test(p.time || '')) cfg.time = p.time;
@@ -942,11 +1527,15 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
       if (p.session && MODES.includes(p.mode)) { cfg.sessions[p.session] = p.mode; log(`SET   ${p.session}: ${p.mode}`); }
       if (p.session && 'model' in p) { if (p.model && /^(opus|sonnet|haiku|fable)$/.test(p.model)) cfg.model[p.session] = p.model; else delete cfg.model[p.session]; log(`SET   ${p.session}: model ${p.model || 'as it is'} (from its next refresh)`); }
       if (+p.ctxCap >= 50e3) cfg.ctxCap = +p.ctxCap; if (+p.loopCap >= 50e3) cfg.loopCap = +p.loopCap; if (+p.idleHours >= 12) cfg.idleHours = +p.idleHours;
+      // clearStuck: a session name or id (or true with "session"): its count of failed refresh attempts is cleared, so the automatic tries start again
+      if (p.clearStuck && cfg.unparkFails) { const n = ALIAS.display(String(p.clearStuck === true ? p.session : p.clearStuck)); if (cfg.unparkFails[n]) { delete cfg.unparkFails[n]; log(`RETRY ${n}: resume tries are allowed again (cleared by hand)`); } }
+      if (p.clearStuck) for (const s of local()) if (p.clearStuck === s.sid || p.clearStuck === s.name || (p.clearStuck === true && p.session === s.name)) unstick(s, 'cleared by hand');
       save(); return this.settings();
     },
     now: (sid, opt = {}) => { const s = live(sid); if (!s) return { ok: false, err: 'session is not running here' };
       const busy = busyOf(s.name, Date.now());
       if (busy && !opt.owner) { log(`HOLD  ${s.name}: "Refresh now" refused inside its working hours (until ${busy.until}); only the owner's own click can`); return { ok: false, err: `${s.name} is inside its working hours (until ${busy.until}): refresh it from the Mesh window, or after ${busy.until}` }; }
+      unstick(s, '"Refresh now" by hand');            // a manual try resets the count of failed attempts (it may stop again after 3)
       return refresh(s, 'Refresh now', { manual: true }); },
     // a full rehearsal without the swap: handoff + new session + verification, then the new one is closed and the old one stays
     rehearse: sid => { const s = live(sid); if (!s) return { ok: false, err: 'session is not running here' }; return refresh(s, 'dry run', { dry: true, manual: true }); },
@@ -954,10 +1543,10 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     aliasOf: sid => cfg.alias[sid] || sid,
     decorate(snap) { for (const s of snap.sessions || []) { if (cfg.prev[s.sid]) s.prevSid = cfg.prev[s.sid]; const l = cfg.last[s.name]; if (l && l.to === s.sid) s.refreshedAt = l.at;
       const L = !s.onPeer && lineageOf(s.sid); if (L) { s.lineage = L.lid; s.gen = L.gen; } } },
-    unpark, models: () => ({ ...cfg.model }), parked: () => ({ ...cfg.parked }),
+    unpark: unparkOne, launchFor, models: () => ({ ...cfg.model }), parked: () => ({ ...cfg.parked }),
     lastFor: name => cfg.last[name] || null,
     running: () => running,
-    _test: { compactFallback, cheatCard, rulebookOf, jobsOf, blocker, dueNightly, draftText, clearDraft, restoreDraft, adopt, recover, canonical, migrateHandoffs, overUse, idleFor, engineOf },
+    _test: { compactFallback, cheatCard, rulebookOf, jobsOf, blocker, dueNightly, draftText, clearDraft, restoreDraft, adopt, recover, canonical, migrateHandoffs, overUse, idleFor, engineOf, tick, refresh, cfg: () => cfg, guardWhy, prove, turnSince, stopped },
   };
 }
 module.exports = { createRefresh, TEMPLATE, paths: { handoffs: FALLBACK, log: LOG } };

@@ -21,7 +21,7 @@
         ${d.list.map(s => `<tr><td>${esc(s.name)} <span class="pdim">${s.kind === 'hermes' ? 'Hermes' : 'Claude'} · ${s.ctxTok ? Math.round(s.ctxTok / 1e3) + 'K' : Math.round(100 * s.ctx) + '%'}${s.lineage && s.lineage.gen ? ' · gen ' + s.lineage.gen : ''}</span></td>
           <td><select data-s="${esc(s.name)}">${MODE.map(([k, l]) => `<option value="${k}" ${k === s.mode ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
           <td>${s.kind === 'hermes' ? '<span class="pdim">Hermes</span>' : `<select data-m="${esc(s.name)}">${[['', 'As it is'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']].map(([k, l]) => `<option value="${k}" ${k === (s.model || '') ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td>
-          <td>${esc(ago(s.last && s.last.at))}</td><td class="pdim">${esc(s.why || 'ready')}</td>
+          <td>${esc(ago(s.last && s.last.at))}</td><td class="pdim">${esc(s.why || (s.asks ? 'ready (its busy check is asked first)' : 'ready'))}</td>
           <td><button data-now="${esc(s.sid)}" ${s.why ? 'disabled' : ''}>Refresh now</button></td></tr>`).join('')}</table>
       ${(d.parked || []).length ? `<h3 style="margin-top:14px">Parked</h3><table class="psched">${d.parked.map(p => `<tr><td>${esc(p.name)} <span class="pdim">idle ${p.idleH} h, parked ${esc(ago(p.at))}</span></td><td><button data-unpark="${esc(p.name)}">Resume</button></td></tr>`).join('')}</table>` : ''}
       ${d.running ? `<div class="pdim" style="margin-top:8px">Refreshing ${esc(d.running.name)} (${esc(d.running.step)})…</div>` : ''}

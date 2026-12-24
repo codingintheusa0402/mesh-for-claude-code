@@ -135,7 +135,7 @@ body[data-view="grid"] .term .xt { flex: 1; min-height: 0; padding: 4px 4px 2px 
 .blist { max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; }
 #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%) translateY(30px); opacity: 0; transition: .25s; background: var(--panel2); border: 1px solid var(--line2); padding: 8px 14px; border-radius: 9px; z-index: 60; pointer-events: none; }
 #toast.show { opacity: 1; transform: translateX(-50%); }
-::-webkit-scrollbar { width: 9px; height: 9px; } ::-webkit-scrollbar-thumb { background: #222a3d; border-radius: 5px; } ::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar { width: 9px; height: 9px; } ::-webkit-scrollbar-thumb { background: #222a3d; border-radius: 5px; } ::-webkit-scrollbar-track { background: transparent; } ::-webkit-scrollbar-corner { background: transparent; }
 
 /* ---- Osmos skin ---- */
 body { background: radial-gradient(ellipse at 30% 20%, #1d1752 0%, #0c0a2e 45%, #05041a 100%) fixed; font-weight: 300; }
