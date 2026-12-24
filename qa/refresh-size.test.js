@@ -77,12 +77,4 @@ test('S10 the app shows the new size right after a compact', async () => {
   c.processLine(t, JSON.stringify({ type: 'user', message: { role: 'user', content: 'what is "subtype":"compact_boundary" ?' }, compactMetadata: { postTokens: 1 }, timestamp: at(4) }), true); ck('S10 a text about it changes nothing', c.stat('sid-1').lastCtx === 25406 + 78e3);
   reply('c', 104e3, 5); ck('S10 the next call tells the exact size', c.stat('sid-1').lastCtx === 104e3); comp(90e3, 6); ck('S10 never larger than before', c.stat('sid-1').lastCtx === 104e3);
 });
-test('S11 a parked session that runs again leaves the parked list, everything else stays in it', async () => {
-  writeLocal(); const W = makeWorld(), f = path.join(W.userData, 'session-refresh.json'), t = clock.now(), park = (sid, h) => ({ sid, at: t - h * 3600e3, handoff: '/x/HANDOFF.md', idleH: 60 });
-  fs.writeFileSync(f, JSON.stringify({ enabled: true, parked: { Back: park('old-1', 48), Away: park('old-2', 48), Closing: park('old-3', 0.05), Fresh: park('old-4', 2), Checked: park('old-5', 5) }, unparking: { name: 'Checked', sid: 'n-5' } }));
-  W.restart(); const add = (n, min) => W.add(n, { startedAt: t - min * 60e3, ctx: 90e3 }); add('Back', 600); add('Closing', 5000); const fr = add('Fresh', 1); add('Checked', 200);
-  await W.tick(); const left = () => Object.keys(W.T.cfg().parked).sort().join();
-  ck('S11 only the one that runs again', left() === 'Away,Checked,Closing,Fresh'); ck('S11 said in the log', W.log('Back').some(l => l.includes('it runs again')));
-  await W.tick(15); ck('S11 one that started a minute ago: after ten minutes', !left().includes('Fresh') && left().includes('Away') && left().includes('Closing'));
-});
 (async () => { for (const [id, fn] of T) { try { setProcs(); clock.clear(); clock.at('10:00'); await fn(); } catch (e) { fail++; console.log('FAIL', id, e.stack.split('\n').slice(0, 3).join(' | ')); } } console.log(`refresh size QA: ${pass} pass, ${fail} fail`); process.exit(fail ? 1 : 0); })();

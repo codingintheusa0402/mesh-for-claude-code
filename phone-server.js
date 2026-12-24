@@ -4,7 +4,6 @@
 // Reach it on the Wi-Fi IP or the Tailscale IP — it is never exposed through Tailscale Funnel.
 const http = require('http');
 const fs = require('fs');
-const SJ = require('./safe-json');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
@@ -23,9 +22,9 @@ function createPhoneServer(ctx) {
   // start and stop streaming a pane while a phone is watching it; bind limits the listening address.
   const cfgFile = path.join(ctx.userData, 'phone.json');
   let cfg = { enabled: false, token: '' };
-  { const m = SJ.readMap(cfgFile); if (m && !m.bad) cfg = { ...cfg, ...m }; }
-  if (typeof cfg.token !== 'string' || !cfg.token) cfg.token = crypto.randomBytes(18).toString('base64url');
-  const save = () => { try { SJ.writeAtomic(cfgFile, JSON.stringify(cfg)); } catch { } };
+  try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(cfgFile, 'utf8')) }; } catch { }
+  if (!cfg.token) cfg.token = crypto.randomBytes(18).toString('base64url');
+  const save = () => { try { fs.writeFileSync(cfgFile, JSON.stringify(cfg)); } catch { } };
   save();
 
   let server = null;
@@ -49,12 +48,7 @@ function createPhoneServer(ctx) {
   const viewSid = sid => !!(viewPeers && viewPeers.owns(sid));
   const remote = sid => !!(peer && sid && peer.owns(sid));
   const termId = p => { try { return decodeURIComponent(p.slice(10)); } catch { return p.slice(10); } };   // tmux pane ids (%0) arrive encoded
-  // Chunks are joined as bytes and decoded once (a Korean or emoji character cut at a chunk border stayed broken before). A body over the
-  // limit is not read on: req.tooBig tells the handler to answer 413. Anything that is not a map ('null', a number, a list) counts as empty.
-  const body = (req, max = 2e6) => new Promise(res => { const parts = []; let n = 0, done = false; const fin = v => { if (!done) { done = true; res(v); } };
-    req.on('data', c => { if (done) return; n += c.length; if (n > max) { req.tooBig = true; parts.length = 0; } if (!req.tooBig) parts.push(c); });
-    req.on('error', () => fin({})); req.on('close', () => fin({}));
-    req.on('end', () => { if (req.tooBig) return fin({}); try { const j = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}'); fin(j && typeof j === 'object' && !Array.isArray(j) ? j : {}); } catch { fin({}); } }); });
+  const body = (req, max = 2e6) => new Promise(res => { let b = ''; req.on('data', c => { b += c; if (b.length > max) req.destroy(); }); req.on('end', () => { try { res(JSON.parse(b || '{}')); } catch { res({}); } }); });
   const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
   const sse = res => { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' }); res.write('retry: 2000\n\n'); };
   const send = (res, ev, data) => res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -195,10 +189,9 @@ function createPhoneServer(ctx) {
     if (p === '/api/handoff/file' && req.method === 'PUT') return ctx.handoff ? ctx.handoff.receiveFile(u.searchParams, req, res) : json(res, 404, {});   // a session moving here (handoff.js)
     if (req.method !== 'POST') return json(res, 405, {});
     const b = await body(req, p === '/api/upload' ? 40e6 : 2e6);
-    if (req.tooBig) { res.setHeader('Connection', 'close'); return json(res, 413, { ok: false, err: 'the request is too big' }); }
     if (p === '/api/avatars' && ctx.avatars) return json(res, 200, { ok: true, n: ctx.avatars.merge(b.merge || {}) });   // picks pushed by the other Mac
     if (p === '/api/upload') {                                           // a file pasted/dropped into the peer's mirror of our terminal
-      if (typeof b.b64 !== 'string' || !Buffer.from(b.b64, 'base64').length) return json(res, 200, { ok: false, err: 'the file is empty' });               // not a 0-byte file the session is then told about
+      if (!b.b64) return json(res, 200, { ok: false, err: 'the file is empty' });               // not a 0-byte file the session is then told about
       if (viewSid(b.sid)) return json(res, 200, { ok: false, err: 'view-only machine: files are not sent there' });
       // from the iPhone: the file belongs on the machine that runs the session / terminal it's attached to
       if ((b.sid && remote(b.sid)) || (b.term && peer && peer.ownsTerm(b.term)))
@@ -260,7 +253,7 @@ function createPhoneServer(ctx) {
     if (p === '/api/orchestrator' && ctx.orchestrator) return json(res, 200, ctx.orchestrator.set(String(b.cwd || ''), String(b.orchestrator || '')));
     if (p === '/api/hermes/new' && ctx.hermesNew) return json(res, 200, await ctx.hermesNew({ cwd: String(b.cwd || '~'), name: String(b.name || '').slice(0, 80), resumeSid: b.resumeSid ? String(b.resumeSid) : undefined }));   // a Hermes session in a tmux pane here
     if (p === '/api/rename') return json(res, 200, await ctx.rename(b.sid, String(b.name || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 120)));   // one line: a line break typed the rest as a prompt
-    if (p === '/api/convert') return json(res, 200, typeof b.sid === 'string' && /^[\w-]{8,64}$/.test(b.sid) ? await ctx.convert(b.sid, String(b.task || '')) : { ok: false, err: 'no session id given' });
+    if (p === '/api/convert') return json(res, 200, await ctx.convert(b.sid, b.task || ''));
     if (p.startsWith('/api/term/')) {                                    // keystrokes from the phone's terminal
       const pt = ctx.ptys.get(termId(p)); if (!pt) return json(res, 404, {});
       if (b.resize) return json(res, 200, ctx.termResize ? ctx.termResize(termId(p), +b.resize.cols, +b.resize.rows) : { ok: false });   // the peer's window is in use: its size wins

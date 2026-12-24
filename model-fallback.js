@@ -32,7 +32,6 @@
 //   - after an outage no session goes back to a model whose weekly limit is used up
 // QA hooks: MESH_FALLBACK_PROBE (a command: exit 0 = Opus works), MESH_FALLBACK_STATUS (a JSON file in place of the status page),
 // MESH_FALLBACK_LOOK (ms between two looks at a session after "/model" was typed there).
-const SJ = require('./safe-json');
 const ALIAS = require('./session-alias');   // a session set here under an older name is still found
 const READY = require('./pane-ready');      // what is on a session's screen
 const fs = require('fs'), path = require('path'), os = require('os'), https = require('https'), { execFile } = require('child_process');
@@ -79,10 +78,10 @@ module.exports = function createFallback(ctx) {
   const STALE = (+conf.maxHours > 0 ? +conf.maxHours : 12) * HOUR;
   const FILE = path.join(ctx.userData, 'model-fallback.json'), SETTINGS = path.join(os.homedir(), '.claude', 'settings.json');
   let st = { limit: {}, active: {}, tries: {}, asked: {}, stay: {}, startedAt: 0, alerted: false, okSince: 0, lastProbe: 0, incident: null, statusAt: 0, ended: [], err: null };
-  { const m = SJ.readMap(FILE); if (m && !m.bad) Object.assign(st, m); }
+  try { Object.assign(st, JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { }
   for (const k of ['limit', 'active', 'tries', 'asked', 'stay']) if (!st[k] || typeof st[k] !== 'object' || Array.isArray(st[k])) st[k] = {};
   if (!Array.isArray(st.ended)) st.ended = [];
-  const save = () => { try { SJ.writeAtomic(FILE, JSON.stringify(st, null, 1)); } catch { } };
+  const save = () => { try { fs.writeFileSync(FILE, JSON.stringify(st, null, 1)); } catch { } };
   const firstErr = {};                         // sid -> first time an outage error was seen (cleared after 5 quiet minutes)
   const log = m => { try { ctx.log && ctx.log(m); } catch { } };
   const alert = (title, body) => { try { ctx.alert && ctx.alert(title, body); } catch { } };

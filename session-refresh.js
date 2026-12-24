@@ -49,11 +49,7 @@ const HOME = os.homedir();
 const GUARD = require('./refresh-guard');   // protected sessions: the signals that say "do not replace it now"
 const TR = require('./transcript-read'), B_TOOL = Buffer.from('"tool_use"'), B_REPLY = Buffer.from('"type":"assistant"');   // transcripts are read in pieces, never whole
 // a team's own settings (gitignored): paths, per-session defaults, extra handoff/verification rules for named projects
-// local/session-refresh.json holds the team's exclude list and caps. One that is there but cannot be read (cut, empty, not a map) must not mean
-// "nothing is excluded": LOCAL_BAD holds every refresh until it is fixed and Mesh is started again (LOCAL is only the starting point of the settings).
-let LOCAL = {}, LOCAL_BAD = '';
-try { const raw = fs.readFileSync(path.join(__dirname, 'local', 'session-refresh.json'), 'utf8'); if (!raw.trim()) throw new Error('the file is empty'); LOCAL = JSON.parse(raw); if (!LOCAL || typeof LOCAL !== 'object' || Array.isArray(LOCAL)) { LOCAL = {}; throw new Error('it must hold a map'); } }
-catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') LOCAL_BAD = e instanceof SyntaxError ? 'not valid JSON' : String(e && e.message || e).slice(0, 100); }
+let LOCAL = {}; try { LOCAL = JSON.parse(fs.readFileSync(path.join(__dirname, 'local', 'session-refresh.json'), 'utf8')); } catch { }
 const tilde = p => String(p).replace(/^~(?=\/|$)/, HOME);
 const LOG = tilde(process.env.MESH_REFRESH_LOG || LOCAL.log || '~/.mesh/session-refresh.log');     // env overrides: QA instances
 const ARCHIVE = tilde(LOCAL.archive || '~/.mesh/session-archive');
@@ -206,16 +202,8 @@ function createRefresh(ctx) {
     reportOn: LOCAL.reportOn || [], last: {}, alias: {}, prev: {}, tok: {}, tried: {},
     ctxCap: LOCAL.ctxCap || 300e3, loopCap: LOCAL.loopCap || 200e3, ctxCapFor: { ...(LOCAL.ctxCapFor || {}) }, model: { ...(LOCAL.model || {}) }, launchArgs: { ...(LOCAL.launchArgs || {}) }, timeFor: { ...(LOCAL.timeFor || {}) },
     idleHours: LOCAL.idleHours || 48, noPark: LOCAL.noPark || [], parked: {} };
-  // A settings file that cannot be read (cut, empty, wrong types) is kept as a copy and said out loud: the first save would overwrite it with the defaults,
-  // and the exclude list ("sessions") and the switch would be gone without a trace. The refresh stays off until it is fixed.
-  let cfgBad = '';
-  try { const raw = fs.readFileSync(FILE, 'utf8'); if (!raw.trim()) throw new Error('the file is empty'); const j = JSON.parse(raw);
-    const isMap = x => !!x && typeof x === 'object' && !Array.isArray(x);
-    if (!isMap(j)) throw new Error('it must hold a map');
-    for (const k of ['sessions', 'notBefore', 'model', 'ctxCapFor', 'launchArgs', 'timeFor', 'last']) if (k in j && !isMap(j[k])) throw new Error('"' + k + '" must be a map');
-    cfg = { ...cfg, ...j, sessions: { ...cfg.sessions, ...(j.sessions || {}) }, notBefore: { ...cfg.notBefore, ...(j.notBefore || {}) }, reportOn: cfg.reportOn,
-    model: { ...cfg.model, ...(j.model || {}) }, ctxCapFor: { ...cfg.ctxCapFor, ...(j.ctxCapFor || {}) }, launchArgs: { ...cfg.launchArgs, ...(j.launchArgs || {}) }, timeFor: { ...cfg.timeFor, ...(j.timeFor || {}) }, noPark: cfg.noPark }; }
-  catch (e) { if (e.code !== 'ENOENT') { cfgBad = String(e && e.message || e).slice(0, 120); cfg.enabled = false; try { fs.copyFileSync(FILE, FILE + '.unreadable'); } catch { } } }
+  try { const j = JSON.parse(fs.readFileSync(FILE, 'utf8')); cfg = { ...cfg, ...j, sessions: { ...cfg.sessions, ...(j.sessions || {}) }, notBefore: { ...cfg.notBefore, ...(j.notBefore || {}) }, reportOn: cfg.reportOn,
+    model: { ...cfg.model, ...(j.model || {}) }, ctxCapFor: { ...cfg.ctxCapFor, ...(j.ctxCapFor || {}) }, launchArgs: { ...cfg.launchArgs, ...(j.launchArgs || {}) }, timeFor: { ...cfg.timeFor, ...(j.timeFor || {}) }, noPark: cfg.noPark }; } catch { }
   // startCtx was noted three hours after a refresh until 2026-12-25, so a busy session "started" at 250K instead of 95K and was not refreshed at its cap: values that cannot be a start are dropped once
   if (!cfg.sizeFix) { for (const l of Object.values(cfg.last || {})) if (l && l.startCtx > 150e3) delete l.startCtx; cfg.sizeFix = 1; }
   let aliasVer = ALIAS.version(); ALIAS.rekey(cfg, NAME_MAPS);   // a renamed session (session-alias.js) keeps what was stored under its older name
@@ -305,10 +293,6 @@ function createRefresh(ctx) {
     const p = protectOf(name); if (kind === 'fail' && !(p && p.alert === 'notify')) return;
     try { ctx.alert(title, body); } catch (e) { log('WARN  alert not sent: ' + String(e && e.message).slice(0, 80)); }
   }
-  if (LOCAL_BAD) { log('WARN  local/session-refresh.json cannot be read (' + LOCAL_BAD + '); every refresh is held until it is fixed and Mesh is started again');
-    tell('Mesh', 'config', 'Session refresh is held: the team settings cannot be read', 'local/session-refresh.json (it lists the excluded sessions) cannot be read (' + LOCAL_BAD + '). No session is refreshed until it is fixed and Mesh is started again.'); }
-  if (cfgBad) { log('WARN  session-refresh.json cannot be read (' + cfgBad + '); a copy is kept as session-refresh.json.unreadable; the refresh stays off until it is fixed');
-    tell('Mesh', 'config', 'Session refresh settings cannot be read', 'The refresh is off and nothing is excluded or timed from that file until it is fixed (' + cfgBad + '). The unreadable file is kept as session-refresh.json.unreadable in the app data folder.'); }
   // tmux copy/view mode: while a pane shows its scroll-back, keys go to tmux and never reach the session, so its input box can
   // be neither cleared nor typed into (a session sat in view-mode for days and every refresh try failed at its unsent text)
   const paneMode = s => { const pn = s.kind === 'hermes' ? (s.hermesPane || s.pane) : s.pane; return !!pn && (ctx.tmux(['display', '-p', '-t', pn, '#{pane_in_mode}']) || '').trim() === '1'; };
@@ -1315,7 +1299,7 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
   // refresh is possible is left to the refresh. Off when the setting is absent.
   const KEEP_DEFAULT = 'Keep only: open tasks and what each waits for, decisions from this conversation that are in no file, running jobs and their ids, and the file paths you work with. Rules and state that are already in files are named by path.';
   async function compactFallback(s, now = Date.now()) {
-    const cf = LOCAL_NOW().compactFallback; if (!cf || !cf.enabled || !cfg.enabled || running || LOCAL_BAD) return null;
+    const cf = LOCAL_NOW().compactFallback; if (!cf || !cf.enabled || !cfg.enabled || running) return null;
     { const pr = protectOf(s.name); if (pr && (!pr.compact || await guardNow(s))) return null; }      // a protected session is never compacted from outside, unless its settings allow it, and then never while it is held
     if (!s.pane || s.kind === 'hermes' || !s.ctx || s.health !== 'idle' || s.status === 'busy') return null;
     if ((cf.skip || []).some(p => { try { const re = new RegExp(p, 'i'); return ALIAS.any(s.name, n => re.test(n)); } catch { return false; } })) return null;
@@ -1379,15 +1363,8 @@ ${txt.slice(0, 20000)}`).catch(e => ({ err: e.message }));
     if (ux && ux.pane && !atWork(ux) && cfg.parked[u.name]) { ctx.tmux(['kill-pane', '-t', ux.pane]); delete cfg.unparking; save(); log(`RECOV ${u.name}: a restart cut its resume short; the half-loaded session ${u.sid.slice(0, 13)} was closed and it is still parked: press Resume again`);
       tell(u.name, 'warn', `Resume again: ${u.name}`, `Mesh restarted while it was being resumed. The half-loaded session was closed, nothing is lost and it is still parked: press Resume again.`); }
     else if (u && !unparkBusy && (!cfg.parked[u.name] || lost(u, 'miss', u.sid))) { delete cfg.unparking; save(); }
-    if (!unparkBusy) {                                                     // a parked session that runs again (opened from History, by a start script) is not parked any more: the old entry could open an old copy next to the real one later
-      const by = new Map(local().map(s => [s.name, s]));
-      for (const [n, p] of Object.entries(cfg.parked)) {
-        const s = by.get(n); if (!s || (u && u.name === n) || !(s.startedAt > p.at + 60e3) || now - s.startedAt < 10 * 60e3) continue;
-        delete cfg.parked[n]; save(); log(`NOTE  ${n}: it runs again (${String(s.sid).slice(0, 13)}), its entry in the parked list is closed (parked ${dayKey(new Date(p.at))}, ${String(p.sid).slice(0, 13)})`);
-      }
-    }
     if (aliasVer !== ALIAS.version()) { aliasVer = ALIAS.version(); if (ALIAS.rekey(cfg, NAME_MAPS)) log('ALIAS settings moved to the shown session name'); }
-    if (!cfg.enabled || running || LOCAL_BAD) { save(); return; }
+    if (!cfg.enabled || running) { save(); return; }
     // parents first, then their sub-sessions (a child's parent takes it over in its handoff before the child is refreshed)
     for (const [n, b] of Object.entries(cfg.bothKept || {})) if ([lost(b, 'missOld', b.old), lost(b, 'missNew', b.neu)].includes(true)) { delete cfg.bothKept[n]; save(); log(`KEEP  ${n}: only one of the two kept sessions is left; automatic refresh tries may start again`); }
     const heldOpen = n => Object.values(cfg.pendingClose || {}).some(h => h.prove && h.name === n);      // one of its two copies waits to be closed: the owner has been told, nothing is tried until then

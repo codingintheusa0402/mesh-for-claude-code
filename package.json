@@ -65,7 +65,6 @@
       "pane-agents.js",
       "window-names.js",
       "session-alias.js",
-      "safe-json.js",
       "model-fallback.js",
       "pane-ready.js",
       "mesh.local.json",
